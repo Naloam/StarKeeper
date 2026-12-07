@@ -4,7 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DiscoverPage from "../../../pages/DiscoverPage";
 import { readWatchRecord } from "../../../services/watchlist.service";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), getLatestRelease: vi.fn() }));
+const api = vi.hoisted(() => ({
+  get: vi.fn(),
+  getLatestRelease: vi.fn(),
+  getPublicProject: vi.fn(),
+}));
 
 vi.mock("../../../services/github.service", () => ({
   createOctokitClient: () => ({ repos: api }),
@@ -19,6 +23,9 @@ vi.mock("../../../store", () => {
     useStarsStore: (select: (value: typeof state) => unknown) => select(state),
   };
 });
+vi.mock("../../../services/project-match.service", () => ({
+  getPublicProject: api.getPublicProject,
+}));
 vi.mock("../../../services/session-stars.service", () => ({
   loadSessionStars: async () => [],
 }));
@@ -59,6 +66,7 @@ beforeEach(() => {
     return { data: { ...item, archived: false } };
   });
   api.getLatestRelease.mockReset().mockRejectedValue({ status: 404 });
+  api.getPublicProject.mockReset();
 });
 afterEach(() => {
   cleanup();
@@ -260,4 +268,60 @@ it("keeps unread changes through another batch and reload, until explicitly mark
   await screen.findByText(unreadRelease);
   expect(screen.getByText(unreadArchive)).toBeTruthy();
   expect(screen.getByText(/最新稳定版：v3/).textContent).toContain("未归档");
+});
+
+it("keeps project notes and a recently changed favorite when a lookup returns the same repository", async () => {
+  const renamed = savedRepo(first.id, "renamed");
+  let finish: (repo: typeof renamed) => void = () => {};
+  api.getPublicProject.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const key = "starkeeper-discover-v1:42";
+  localStorage.setItem(key, JSON.stringify({
+    saved: [second],
+    project: { repo: first, goal: "Improve rendering", keywords: ["graphics"] },
+  }));
+  const view = render(<DiscoverPage />);
+  await screen.findByText(/没有符合条件的项目/);
+  fireEvent.click(screen.getByRole("button", { name: "本地收藏 (1)" }));
+  fireEvent.click(screen.getByRole("button", { name: /我的项目/ }));
+  fireEvent.change(screen.getByLabelText("或输入公开 GitHub 仓库"), {
+    target: { value: renamed.fullName },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "使用此仓库" }));
+  expect(api.getPublicProject).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("项目目标"), { target: { value: "Improve CAE rendering" } });
+  fireEvent.click(screen.getByRole("button", { name: "取消收藏" }));
+  await act(async () => finish(renamed));
+
+  expect(screen.getByRole("button", { name: /我的项目.*renamed/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "本地收藏 (0)" })).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({
+    saved: [],
+    project: { repo: renamed, goal: "Improve CAE rendering", keywords: ["graphics"] },
+  });
+
+  view.unmount();
+  render(<DiscoverPage />);
+  await screen.findByText(/没有符合条件的项目/);
+  fireEvent.click(screen.getByRole("button", { name: /我的项目.*renamed/ }));
+  expect((screen.getByLabelText("项目目标") as HTMLTextAreaElement).value).toBe("Improve CAE rendering");
+  expect((screen.getByLabelText(/项目关键词/) as HTMLInputElement).value).toBe("graphics");
+});
+
+it("starts with empty notes when choosing a different repository", async () => {
+  api.getPublicProject.mockResolvedValue(second);
+  const key = "starkeeper-discover-v1:42";
+  localStorage.setItem(key, JSON.stringify({
+    project: { repo: first, goal: "Only for example", keywords: ["graphics"] },
+  }));
+  render(<DiscoverPage />);
+  fireEvent.click(screen.getByRole("button", { name: /我的项目/ }));
+  fireEvent.change(screen.getByLabelText("或输入公开 GitHub 仓库"), {
+    target: { value: second.fullName },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "使用此仓库" }));
+
+  await screen.findByRole("button", { name: /我的项目.*second/ });
+  expect(JSON.parse(localStorage.getItem(key) ?? "{}").project).toEqual({
+    repo: second, goal: "", keywords: [],
+  });
 });

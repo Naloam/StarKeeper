@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Discover 重新选择同一仓库时保留项目目标与关键词，等待仓库查询时修改的收藏也不会丢失。
+
 - 本地收藏的未读版本和归档变化不会在再次刷新时消失，可手动标为已读。
 
 - Gist 查找兼容旧描述、文件名和分页列表，出现重复时由用户选择。

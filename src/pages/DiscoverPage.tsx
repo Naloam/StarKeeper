@@ -80,6 +80,7 @@ export default function DiscoverPage() {
 function Discover({ token, login, userId }: { token: string; login: string; userId: number }) {
   const storageKey = `starkeeper-discover-v1:${userId}`;
   const [settings, setSettings] = useState(() => readSettings(storageKey));
+  const savedSettings = useRef(settings);
   const { profile, feedback, project, saved } = settings;
   const stars: StarredRepo[] = useStarsStore((state) => state.stars);
   const metadata: Record<string, RepoMetadata> = useStarsStore((state) => state.metadata);
@@ -126,10 +127,15 @@ function Discover({ token, login, userId }: { token: string; login: string; user
     };
   }, [token, userId]);
 
-  function updateSettings(patch: Partial<UserDiscovery>) {
-    const next = { ...settings, ...patch };
+  function updateSettings(
+    patch: Partial<UserDiscovery> | ((current: UserDiscovery) => Partial<UserDiscovery>),
+  ) {
+    // Repository lookups can finish after another setting (such as a favorite) has been saved.
+    const current = savedSettings.current;
+    const next = { ...current, ...(typeof patch === "function" ? patch(current) : patch) };
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
+      savedSettings.current = next;
       setSettings(next);
       return true;
     } catch {
@@ -331,6 +337,13 @@ function Discover({ token, login, userId }: { token: string; login: string; user
                 login={login}
                 project={project}
                 onChange={(value) => updateSettings({ project: value })}
+                onSelect={(repo) =>
+                  updateSettings(({ project: current }) => ({
+                    project: current?.repo.id === repo.id
+                      ? { ...current, repo }
+                      : { repo, goal: "", keywords: [] },
+                  }))
+                }
               />
             )}
           </section>
