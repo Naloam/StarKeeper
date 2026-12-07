@@ -63,19 +63,22 @@ interface WatchError {
   response?: { headers?: Record<string, string | number | undefined> };
 }
 
-export function watchErrorMessage(error: unknown, online: boolean) {
-  if (!online) return "当前离线。仍显示上次成功结果（如有）。";
+export function isWatchRateLimit(error: unknown) {
   const { status, message, response } = (error ?? {}) as WatchError;
   const headers = response?.headers;
-  if (
+  return (
     status === 429 ||
     (status === 403 &&
       (String(headers?.["x-ratelimit-remaining"]) === "0" ||
         headers?.["retry-after"] !== undefined ||
         /rate limit|abuse/i.test(message ?? "")))
-  ) {
-    return "GitHub 请求已限流，请稍后重试。未覆盖上次结果。";
-  }
+  );
+}
+
+export function watchErrorMessage(error: unknown, online: boolean) {
+  if (!online) return "当前离线。仍显示上次成功结果（如有）。";
+  const { status } = (error ?? {}) as WatchError;
+  if (isWatchRateLimit(error)) return "GitHub 请求已限流，请稍后重试。未覆盖上次结果。";
   if (status === 401) return "GitHub 授权已失效，请重新登录。";
   if (status === 403 || status === 404)
     return "仓库不可访问，可能已改名或不再公开。未覆盖上次结果。";
