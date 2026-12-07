@@ -50,6 +50,7 @@ const open = (...saved: ReturnType<typeof savedRepo>[]) => {
 };
 
 const batchButton = () => screen.getByRole("button", { name: "一键刷新本地收藏" });
+const resumeButton = () => screen.getByRole("button", { name: "继续刷新未完成项" });
 const batchStatus = () => screen.getByRole("status", { name: "批量刷新进度" });
 
 beforeEach(() => {
@@ -77,7 +78,7 @@ it("opens the watch controls from existing local favorites and removes the basel
   expect(readWatchRecord(42, 1)).toBeUndefined();
 });
 
-it("runs batch requests sequentially, keeps successes, and shows which repo did not run after a rate limit", async () => {
+it("resumes after a rate limit without re-requesting completed repositories", async () => {
   const calls: string[] = [];
   let finishFirst: () => void = () => {};
   api.getLatestRelease.mockImplementation(async ({ repo }) => {
@@ -109,12 +110,21 @@ it("runs batch requests sequentially, keeps successes, and shows which repo did 
 
   await act(async () => finishFirst());
   await screen.findByText(/GitHub 限流，已停止后续请求/);
-  expect(batchStatus().textContent).toContain("成功 1，失败 1，未完成 1");
+  expect(batchStatus().textContent).toContain("成功 1，失败 0，未完成 2");
+  expect(batchStatus().textContent).toContain("dev/second");
   expect(batchStatus().textContent).toContain("dev/third");
   expect(calls).toEqual(["example", "second"]);
   expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v5");
   expect(readWatchRecord(42, 2)).toBeUndefined();
   expect(readWatchRecord(42, 3)).toBeUndefined();
+
+  api.getLatestRelease.mockRejectedValue({ status: 404 });
+  fireEvent.click(resumeButton());
+  await screen.findByText(/共 3 项：成功 3，失败 0，未完成 0/);
+  expect(api.get.mock.calls.map(([request]) => request.repo)).toEqual([
+    "example", "second", "second", "third",
+  ]);
+  expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v5");
 });
 
 it("continues after an ordinary repository failure", async () => {
@@ -145,6 +155,13 @@ it("cancels active and remaining work when requested, without writing a baseline
   expect(batchStatus().textContent).toContain("未完成 2");
   expect(api.get).toHaveBeenCalledTimes(1);
   expect(readWatchRecord(42, 1)).toBeUndefined();
+
+  api.getLatestRelease.mockRejectedValue({ status: 404 });
+  fireEvent.click(resumeButton());
+  await screen.findByText(/共 2 项：成功 2，失败 0，未完成 0/);
+  expect(api.get.mock.calls.map(([request]) => request.repo)).toEqual([
+    "example", "example", "second",
+  ]);
 });
 
 it("stops on a mid-batch disconnect and preserves the checked result", async () => {
@@ -171,4 +188,24 @@ it("stops on a mid-batch disconnect and preserves the checked result", async () 
   expect(api.get).toHaveBeenCalledTimes(1);
   expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v1");
   expect((batchButton() as HTMLButtonElement).disabled).toBe(true);
+  expect((resumeButton() as HTMLButtonElement).disabled).toBe(true);
+  online.mockReturnValue(true);
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(api.get).toHaveBeenCalledTimes(1);
+  fireEvent.click(resumeButton());
+  await screen.findByText(/共 2 项：成功 2，失败 0，未完成 0/);
+  expect(api.get.mock.calls.map(([request]) => request.repo)).toEqual(["example", "second"]);
+});
+
+it("does not resume repositories removed from local favorites", async () => {
+  api.get.mockRejectedValueOnce({ status: 429 });
+  open(first, second);
+  fireEvent.click(batchButton());
+  await screen.findByText(/GitHub 限流，已停止后续请求/);
+  fireEvent.click(screen.getAllByRole("button", { name: "取消收藏" })[0]);
+  expect(batchStatus().textContent).toContain("共 1 项");
+  fireEvent.click(resumeButton());
+  await screen.findByText(/共 1 项：成功 1，失败 0，未完成 0/);
+  expect(api.get.mock.calls.map(([request]) => request.repo)).toEqual(["example", "second"]);
+  expect(readWatchRecord(42, 1)).toBeUndefined();
 });

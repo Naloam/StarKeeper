@@ -218,11 +218,15 @@ function Discover({ token, login, userId }: { token: string; login: string; user
         preference: feedback[repo.id]?.kind,
       }))
     : ranked;
-  const savedIds = new Set(saved.map((repo) => repo.id));
+  const savedById = new Map(saved.map((repo) => [repo.id, repo]));
+  const unchecked = (batch?.unchecked ?? []).flatMap(({ id }) => {
+    const repo = savedById.get(id);
+    return repo ? [repo] : [];
+  });
   const starIds = useMemo(() => new Set(stars.map((repo) => repo.id)), [stars]);
 
   function toggleSaved(repo: PublicRepo) {
-    if (!savedIds.has(repo.id)) {
+    if (!savedById.has(repo.id)) {
       updateSettings({ saved: [...saved, repo] });
       return;
     }
@@ -376,6 +380,16 @@ function Discover({ token, login, userId }: { token: string; login: string; user
                   <RefreshCw size={15} aria-hidden="true" />
                   一键刷新本地收藏
                 </button>
+                {batch?.stopped && unchecked.length > 0 && !watchlist.busy && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={!online}
+                    onClick={() => void watchlist.resume(unchecked)}
+                  >
+                    继续刷新未完成项
+                  </button>
+                )}
                 {watchlist.busy && (
                   <button type="button" className="btn-secondary" onClick={watchlist.cancel}>
                     停止刷新
@@ -385,17 +399,17 @@ function Discover({ token, login, userId }: { token: string; login: string; user
               {batch && (
                 <div role="status" aria-label="批量刷新进度">
                   <p>
-                    共 {batch.total} 项：成功 {batch.successful}，失败 {batch.failed}，未完成{" "}
-                    {batch.unchecked.length}。
+                    共 {batch.successful + batch.failed + unchecked.length} 项：成功{" "}
+                    {batch.successful}，失败 {batch.failed}，未完成 {unchecked.length}。
                     {batch.stopped === "rate-limit" && " GitHub 限流，已停止后续请求。"}
                     {batch.stopped === "offline" && " 网络已断开，已停止后续请求。"}
                     {batch.stopped === "cancelled" && " 已停止刷新。"}
                   </p>
-                  {!watchlist.busy && batch.unchecked.length > 0 && (
+                  {!watchlist.busy && unchecked.length > 0 && (
                     <details>
                       <summary>查看未完成的仓库</summary>
                       <ul className="list-disc pl-5">
-                        {batch.unchecked.map((repo) => (
+                        {unchecked.map((repo) => (
                           <li key={repo.id}>{repo.fullName}</li>
                         ))}
                       </ul>
@@ -588,11 +602,11 @@ function Discover({ token, login, userId }: { token: string; login: string; user
                 <button
                   type="button"
                   className="btn-secondary"
-                  aria-pressed={savedIds.has(repo.id)}
+                  aria-pressed={savedById.has(repo.id)}
                   disabled={watchlist.busy}
                   onClick={() => toggleSaved(repo)}
                 >
-                  {savedIds.has(repo.id) ? "取消收藏" : "收藏到本机"}
+                  {savedById.has(repo.id) ? "取消收藏" : "收藏到本机"}
                 </button>
                 <button type="button" className="btn-secondary" onClick={() => setDetails(repo)}>
                   项目匹配

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project Match 按需读取公开 README、许可证和依赖清单，分开展示事实、推断、建议与来源。深度分析可选。
 - 设置页支持下载合并后的元数据备份，已使用旧版分享的用户可确认迁移到新的 Gist。
 
+- 本地收藏支持手动续跑中断的批量刷新，只处理仍收藏的未完成仓库，并保留累计进度。
+
 ### Fixed
 
 - Gist 查找兼容旧描述、文件名和分页列表，出现重复时由用户选择。
