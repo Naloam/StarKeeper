@@ -19,7 +19,6 @@ export interface WatchlistEntry {
 interface BatchProgress {
   successful: number;
   failed: number;
-  total: number;
   unchecked: readonly PublicRepo[];
   stopped?: "rate-limit" | "offline" | "cancelled";
 }
@@ -58,13 +57,17 @@ export function useWatchlistRefresh({
     });
   }
 
-  async function refresh(repos: readonly PublicRepo[], batchMode = false) {
+  async function refresh(
+    repos: readonly PublicRepo[],
+    batchMode = false,
+    prior?: Pick<BatchProgress, "successful" | "failed">,
+  ) {
     if (!enabled || !online || !navigator.onLine || pending.current || !repos.length) return;
     const controller = new AbortController();
     pending.current = controller;
     const { signal } = controller;
-    let successful = 0;
-    let failed = 0;
+    let successful = prior?.successful ?? 0;
+    let failed = prior?.failed ?? 0;
     let processed = 0;
     let stopped: BatchProgress["stopped"];
     const report = () => {
@@ -72,7 +75,6 @@ export function useWatchlistRefresh({
         setBatch({
           successful,
           failed,
-          total: repos.length,
           unchecked: repos.slice(processed),
           stopped,
         });
@@ -123,11 +125,11 @@ export function useWatchlistRefresh({
             ...current,
             [repo.id]: { record: cached, failure: watchErrorMessage(error, navigator.onLine) },
           }));
+          if (stopped) break;
           failed++;
         }
         processed++;
         report();
-        if (stopped) break;
       }
     } finally {
       if (pending.current === controller) {
@@ -139,5 +141,9 @@ export function useWatchlistRefresh({
     }
   }
 
-  return { getEntry, forgetEntry, refresh, cancel, activeId, busy, batch };
+  function resume(repos: readonly PublicRepo[]) {
+    if (batch?.stopped) return refresh(repos, true, batch);
+  }
+
+  return { getEntry, forgetEntry, refresh, resume, cancel, activeId, busy, batch };
 }
