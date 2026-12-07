@@ -5,6 +5,8 @@ import MainLayout from "../components/layout/MainLayout";
 import InterestPanel from "../components/discover/InterestPanel";
 import ProjectPicker from "../components/discover/ProjectPicker";
 import MatchReport from "../components/discover/MatchReport";
+import WatchlistStatus from "../components/discover/WatchlistStatus";
+import { forgetWatchRecord } from "../services/watchlist.service";
 import { useAuthStore, useStarsStore } from "../store";
 import { buildQueries, dedupeCandidates, discoverRepos } from "../services/discovery.service";
 import {
@@ -126,8 +128,10 @@ function Discover({ token, login, userId }: { token: string; login: string; user
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
       setSettings(next);
+      return true;
     } catch {
       toast.error("浏览器存储空间不足或不可用");
+      return false;
     }
   }
 
@@ -213,6 +217,21 @@ function Discover({ token, login, userId }: { token: string; login: string; user
     : ranked;
   const savedIds = new Set(saved.map((repo) => repo.id));
   const starIds = useMemo(() => new Set(stars.map((repo) => repo.id)), [stars]);
+
+  function toggleSaved(repo: PublicRepo) {
+    if (!savedIds.has(repo.id)) {
+      updateSettings({ saved: [...saved, repo] });
+      return;
+    }
+
+    if (updateSettings({ saved: saved.filter((item) => item.id !== repo.id) })) {
+      try {
+        forgetWatchRecord(userId, repo.id);
+      } catch {
+        toast.error("关注记录未能从浏览器清除");
+      }
+    }
+  }
 
   async function addGitHubStar(repo: PublicRepo) {
     if (!online || starring || starIds.has(repo.id)) return;
@@ -342,7 +361,7 @@ function Discover({ token, login, userId }: { token: string; login: string; user
           </div>
           {savedOnly ? (
             <p className="text-sm text-text-secondary">
-              收藏保存在当前浏览器，支持未 Star 的项目。
+              收藏保存在当前浏览器，支持未 Star 的项目。手动刷新可查看各项目的新稳定版本和归档变化。
             </p>
           ) : (
             <>
@@ -506,6 +525,9 @@ function Discover({ token, login, userId }: { token: string; login: string; user
               {!!reasons.length && (
                 <p className="text-sm text-text-primary">{reasons.join(" · ")}</p>
               )}
+              {savedOnly && (
+                <WatchlistStatus repo={repo} token={token} userId={userId} online={online} />
+              )}
               <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border pt-3">
                 <button
                   type="button"
@@ -519,13 +541,7 @@ function Discover({ token, login, userId }: { token: string; login: string; user
                   type="button"
                   className="btn-secondary"
                   aria-pressed={savedIds.has(repo.id)}
-                  onClick={() =>
-                    updateSettings({
-                      saved: savedIds.has(repo.id)
-                        ? saved.filter((item) => item.id !== repo.id)
-                        : [...saved, repo],
-                    })
-                  }
+                  onClick={() => toggleSaved(repo)}
                 >
                   {savedIds.has(repo.id) ? "取消收藏" : "收藏到本机"}
                 </button>

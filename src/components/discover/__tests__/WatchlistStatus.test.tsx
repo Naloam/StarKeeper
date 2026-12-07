@@ -1,0 +1,157 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PublicRepo } from "../../../types/discovery";
+import {
+  compareWatchSnapshots,
+  forgetWatchRecord,
+  readWatchRecord,
+  type WatchSnapshot,
+} from "../../../services/watchlist.service";
+import WatchlistStatus from "../WatchlistStatus";
+
+const api = vi.hoisted(() => ({ get: vi.fn(), getLatestRelease: vi.fn() }));
+vi.mock("../../../services/github.service", () => ({
+  createOctokitClient: () => ({ repos: api }),
+}));
+
+const repo = {
+  id: 1,
+  name: "example",
+  fullName: "dev/example",
+  owner: { login: "dev" },
+} as PublicRepo;
+const repoData = (archived = false) => ({
+  ...repo,
+  archived,
+  private: false,
+  visibility: "public",
+});
+const releaseData = (id: number) => ({
+  id,
+  tag_name: `v${id}`,
+  published_at: `2026-11-${String(id).padStart(2, "0")}T00:00:00Z`,
+});
+
+function renderWatchlist(online = true, userId = 42) {
+  return render(<WatchlistStatus repo={repo} token="test" userId={userId} online={online} />);
+}
+
+const refresh = () =>
+  fireEvent.click(screen.getByRole("button", { name: "刷新 dev/example 的关注状态" }));
+
+beforeEach(() => {
+  localStorage.clear();
+  api.get.mockReset().mockResolvedValue({ data: repoData() });
+  api.getLatestRelease.mockReset().mockResolvedValue({ data: releaseData(1) });
+});
+afterEach(cleanup);
+
+describe("local Watchlist", () => {
+  it("never auto-refreshes, silently establishes a baseline, and persists release and archive changes", async () => {
+    const first = renderWatchlist();
+    expect(api.get).not.toHaveBeenCalled();
+
+    refresh();
+    await screen.findByText("已建立基线，本次不计为变化。");
+    expect(screen.queryByText(/有新 Release/)).toBeNull();
+    expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v1");
+
+    api.get.mockResolvedValue({ data: repoData(true) });
+    api.getLatestRelease.mockResolvedValue({ data: releaseData(2) });
+    refresh();
+    await screen.findByText(/有新 Release/);
+    expect(screen.getByRole("status").textContent).toContain("已变更为归档");
+    first.unmount();
+
+    renderWatchlist();
+    expect(screen.getByRole("status").textContent).toContain("最新稳定版：v2");
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows cached status offline and isolates records between accounts", async () => {
+    const view = renderWatchlist();
+    refresh();
+    await screen.findByText("已建立基线，本次不计为变化。");
+    view.unmount();
+
+    const offline = renderWatchlist(false);
+    refresh();
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toContain("离线，无法刷新");
+    expect(screen.getByRole("status").textContent).toContain("v1");
+    offline.unmount();
+
+    renderWatchlist(false, 43);
+    expect(screen.getByRole("status").textContent).toContain("尚未建立基线");
+    forgetWatchRecord(42, 1);
+    expect(readWatchRecord(42, 1)).toBeUndefined();
+  });
+
+  it("does not overwrite a baseline when GitHub rate-limits the release request", async () => {
+    renderWatchlist();
+    refresh();
+    await screen.findByText("已建立基线，本次不计为变化。");
+    const old = readWatchRecord(42, 1);
+
+    api.getLatestRelease.mockRejectedValue({
+      status: 403,
+      response: { headers: { "x-ratelimit-remaining": "0" } },
+    });
+    refresh();
+    expect((await screen.findByRole("alert")).textContent).toContain("限流");
+    expect(readWatchRecord(42, 1)).toEqual(old);
+    expect(screen.getByRole("status").textContent).toContain("v1");
+  });
+
+  it("establishes a valid no-release baseline and then recognizes the first release", async () => {
+    renderWatchlist();
+    api.getLatestRelease.mockRejectedValue({ status: 404 });
+    refresh();
+    await screen.findByText("已建立基线，本次不计为变化。");
+    expect(readWatchRecord(42, 1)?.snapshot.release).toBeNull();
+
+    api.getLatestRelease.mockResolvedValue({ data: releaseData(1) });
+    refresh();
+    await screen.findByText(/有新 Release/);
+  });
+
+  it("does not treat an inaccessible repository as a repository without releases", async () => {
+    api.get.mockRejectedValue({ status: 404 });
+    renderWatchlist();
+    refresh();
+    expect((await screen.findByRole("alert")).textContent).toContain("仓库不可访问");
+    expect(api.getLatestRelease).not.toHaveBeenCalled();
+    expect(readWatchRecord(42, 1)).toBeUndefined();
+  });
+
+  it("does not write a result after leaving or removing the repository", async () => {
+    let finish: (value: { data: ReturnType<typeof releaseData> }) => void = () => {};
+    api.getLatestRelease.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const view = renderWatchlist();
+    refresh();
+    await waitFor(() => expect(api.getLatestRelease).toHaveBeenCalled());
+    const { request } = api.getLatestRelease.mock.calls[0][0];
+    view.unmount();
+    expect(request.signal.aborted).toBe(true);
+    await act(async () => finish({ data: releaseData(1) }));
+    expect(readWatchRecord(42, 1)).toBeUndefined();
+  });
+
+  it("does not report a fallback to an older stable release as new, and detects unarchiving", () => {
+    const old: WatchSnapshot = {
+      checkedAt: 1,
+      archived: true,
+      release: { id: 2, tag: "v2", publishedAt: "2026-11-02T00:00:00Z" },
+    };
+    const next: WatchSnapshot = {
+      checkedAt: 2,
+      archived: false,
+      release: { id: 1, tag: "v1", publishedAt: "2026-11-01T00:00:00Z" },
+    };
+    expect(compareWatchSnapshots(old, next)).toEqual({
+      snapshot: next,
+      newRelease: false,
+      archiveChanged: true,
+    });
+  });
+});
