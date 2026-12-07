@@ -209,3 +209,55 @@ it("does not resume repositories removed from local favorites", async () => {
   expect(api.get.mock.calls.map(([request]) => request.repo)).toEqual(["example", "second"]);
   expect(readWatchRecord(42, 1)).toBeUndefined();
 });
+
+it("keeps unread changes through another batch and reload, until explicitly marked read", async () => {
+  const release = (id: number) => ({
+    data: { id, tag_name: `v${id}`, published_at: `2026-11-0${id}T00:00:00Z` },
+  });
+  const markReadButton = () =>
+    screen.getByRole("button", { name: "将 dev/example 的关注变化标为已读" });
+  const unreadRelease = /有未读 Release 更新/;
+  const unreadArchive = /归档状态有未读变化/;
+
+  api.getLatestRelease.mockResolvedValue(release(1));
+  open(first);
+  fireEvent.click(batchButton());
+  await screen.findByText(/共 1 项：成功 1/);
+  expect(screen.queryByText(unreadRelease)).toBeNull();
+
+  api.get.mockResolvedValue({ data: { ...first, archived: true } });
+  api.getLatestRelease.mockResolvedValue(release(2));
+  fireEvent.click(batchButton());
+  await screen.findByText(unreadRelease);
+  expect(screen.getByText(unreadArchive)).toBeTruthy();
+
+  fireEvent.click(batchButton());
+  await screen.findByText("本次未发现新版本或归档变化。");
+  expect(screen.getByText(unreadRelease)).toBeTruthy();
+  expect(screen.getByText(unreadArchive)).toBeTruthy();
+  cleanup();
+  open(first);
+  expect(screen.getByText(unreadRelease)).toBeTruthy();
+  expect(screen.getByText(unreadArchive)).toBeTruthy();
+  const snapshot = readWatchRecord(42, 1)?.snapshot;
+
+  fireEvent.click(markReadButton());
+  expect(api.get).toHaveBeenCalledTimes(3);
+  expect(readWatchRecord(42, 1)).toEqual({
+    snapshot,
+    newRelease: false,
+    archiveChanged: false,
+  });
+  cleanup();
+  open(first);
+  expect(screen.queryByText(unreadRelease)).toBeNull();
+  expect(screen.queryByText(unreadArchive)).toBeNull();
+  expect(screen.getByText(/最新稳定版：v2 · 已归档/)).toBeTruthy();
+
+  api.getLatestRelease.mockResolvedValue(release(3));
+  api.get.mockResolvedValue({ data: { ...first, archived: false } });
+  fireEvent.click(batchButton());
+  await screen.findByText(unreadRelease);
+  expect(screen.getByText(unreadArchive)).toBeTruthy();
+  expect(screen.getByText(/最新稳定版：v3/).textContent).toContain("未归档");
+});

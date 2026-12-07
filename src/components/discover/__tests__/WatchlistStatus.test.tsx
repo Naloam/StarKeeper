@@ -43,6 +43,7 @@ function WatchRow({ online, userId }: { online: boolean; userId: number }) {
       busy={result.busy}
       loading={result.activeId === repo.id}
       onRefresh={() => void result.refresh([repo])}
+      onMarkRead={() => result.markRead(repo.id)}
     />
   );
 }
@@ -68,19 +69,45 @@ describe("local Watchlist", () => {
 
     refresh();
     await screen.findByText("已建立基线，本次不计为变化。");
-    expect(screen.queryByText(/有新 Release/)).toBeNull();
+    expect(screen.queryByText(/有未读 Release 更新/)).toBeNull();
     expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v1");
 
     api.get.mockResolvedValue({ data: repoData(true) });
     api.getLatestRelease.mockResolvedValue({ data: releaseData(2) });
     refresh();
-    await screen.findByText(/有新 Release/);
-    expect(screen.getByRole("status").textContent).toContain("已变更为归档");
+    await screen.findByText(/有未读 Release 更新/);
+    expect(screen.getByRole("status").textContent).toContain("归档状态有未读变化");
     first.unmount();
 
     renderWatchlist();
     expect(screen.getByRole("status").textContent).toContain("最新稳定版：v2");
     expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains an in-memory acknowledgement through storage failures and later refreshes", async () => {
+    renderWatchlist();
+    refresh();
+    await screen.findByText("已建立基线，本次不计为变化。");
+
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    try {
+      api.getLatestRelease.mockResolvedValue({ data: releaseData(2) });
+      refresh();
+      await screen.findByText(/有未读 Release 更新/);
+      fireEvent.click(screen.getByRole("button", { name: "将 dev/example 的关注变化标为已读" }));
+      expect(screen.getByRole("alert").textContent).toContain("只保留在当前页面");
+      expect(screen.queryByText(/有未读 Release 更新/)).toBeNull();
+      expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v1");
+    } finally {
+      setItem.mockRestore();
+    }
+
+    refresh();
+    await screen.findByText("本次未发现新版本或归档变化。");
+    expect(readWatchRecord(42, 1)?.newRelease).toBe(false);
+    expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v2");
   });
 
   it("shows cached status offline and isolates records between accounts", async () => {
@@ -127,7 +154,7 @@ describe("local Watchlist", () => {
 
     api.getLatestRelease.mockResolvedValue({ data: releaseData(1) });
     refresh();
-    await screen.findByText(/有新 Release/);
+    await screen.findByText(/有未读 Release 更新/);
   });
 
   it("does not treat an inaccessible repository as a repository without releases", async () => {
