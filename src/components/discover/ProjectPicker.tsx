@@ -7,11 +7,13 @@ export default function ProjectPicker({
   login,
   project,
   onChange,
+  onSelect,
 }: {
   token: string;
   login: string;
   project?: ProjectContext;
   onChange: (value?: ProjectContext) => void;
+  onSelect: (repo: PublicRepo) => void;
 }) {
   const [projects, setProjects] = useState<PublicRepo[]>([]);
   const [url, setUrl] = useState("");
@@ -51,10 +53,9 @@ export default function ProjectPicker({
         setMore(result.hasMore);
       },
     );
-  const select = (repo: PublicRepo) => onChange({ repo, goal: "", keywords: [] });
   const add = (event: FormEvent) => {
     event.preventDefault();
-    if (url.trim()) void perform((signal) => getPublicProject(url, signal), select);
+    if (url.trim()) void perform((signal) => getPublicProject(url, signal), onSelect);
   };
 
   return (
@@ -68,10 +69,11 @@ export default function ProjectPicker({
             我的公开仓库
             <select
               className="input mt-1"
+              disabled={busy}
               value={projects.some((item) => item.id === project?.repo.id) ? project?.repo.id : ""}
               onChange={(event) => {
                 const selected = projects.find((item) => item.id === Number(event.target.value));
-                if (selected) select(selected);
+                if (selected) onSelect(selected);
               }}
             >
               <option value="" disabled>
@@ -124,7 +126,12 @@ export default function ProjectPicker({
             >
               {project.repo.fullName}
             </a>
-            <button className="btn-ghost" type="button" onClick={() => onChange(undefined)}>
+            <button
+              className="btn-ghost"
+              type="button"
+              disabled={busy}
+              onClick={() => onChange(undefined)}
+            >
               清除选择
             </button>
           </div>
