@@ -14,6 +14,7 @@ export interface WatchlistEntry {
   record?: WatchRecord;
   message?: string;
   failure?: string;
+  localOnly?: boolean;
 }
 
 interface BatchProgress {
@@ -57,6 +58,32 @@ export function useWatchlistRefresh({
     });
   }
 
+  function persistEntry(repoId: number, record: WatchRecord, message?: string) {
+    let localOnly = false;
+    try {
+      saveWatchRecord(userId, repoId, record);
+    } catch {
+      localOnly = true;
+    }
+    const failure = localOnly ? "浏览器存储不可用，本次结果只保留在当前页面。" : undefined;
+    setEntries((current) => ({ ...current, [repoId]: { record, message, failure, localOnly } }));
+  }
+
+  function markRead(repoId: number) {
+    if (!enabled || pending.current) return;
+    const entry = getEntry(repoId);
+    const record = entry.record;
+    if (!record || (!record.newRelease && !record.archiveChanged)) return;
+
+    const stored = entry.localOnly ? undefined : readWatchRecord(userId, repoId);
+    if (stored && stored.snapshot.checkedAt > record.snapshot.checkedAt) {
+      // Another tab checked this repo after the result shown here.
+      setEntries((current) => ({ ...current, [repoId]: { record: stored } }));
+      return;
+    }
+    persistEntry(repoId, { ...record, newRelease: false, archiveChanged: false });
+  }
+
   async function refresh(
     repos: readonly PublicRepo[],
     batchMode = false,
@@ -91,28 +118,30 @@ export function useWatchlistRefresh({
           break;
         }
         setActiveId(repo.id);
-        const cached = getEntry(repo.id).record;
-        setEntries((current) => ({ ...current, [repo.id]: { record: cached } }));
+        const { record: cached, localOnly } = getEntry(repo.id);
+        setEntries((current) => ({ ...current, [repo.id]: { record: cached, localOnly } }));
         try {
           const snapshot = await fetchWatchSnapshot(token, repo, signal);
           if (signal.aborted) {
             stopped = "cancelled";
             break;
           }
-          const previous = readWatchRecord(userId, repo.id) ?? cached;
-          const record = compareWatchSnapshots(previous?.snapshot, snapshot);
+          const previous = localOnly ? cached : readWatchRecord(userId, repo.id) ?? cached;
+          const delta = compareWatchSnapshots(previous?.snapshot, snapshot);
           const message = !previous
             ? "已建立基线，本次不计为变化。"
-            : !record.newRelease && !record.archiveChanged
-              ? "未发现新版本或归档变化。"
+            : !delta.newRelease && !delta.archiveChanged
+              ? "本次未发现新版本或归档变化。"
               : undefined;
-          let failure: string | undefined;
-          try {
-            saveWatchRecord(userId, repo.id, record);
-          } catch {
-            failure = "浏览器存储不可用，本次结果只保留在当前页面。";
-          }
-          setEntries((current) => ({ ...current, [repo.id]: { record, message, failure } }));
+          persistEntry(
+            repo.id,
+            {
+              snapshot,
+              newRelease: delta.newRelease || !!previous?.newRelease,
+              archiveChanged: delta.archiveChanged || !!previous?.archiveChanged,
+            },
+            message,
+          );
           successful++;
         } catch (error) {
           if (signal.aborted) {
@@ -123,7 +152,7 @@ export function useWatchlistRefresh({
           else if (isWatchRateLimit(error)) stopped = "rate-limit";
           setEntries((current) => ({
             ...current,
-            [repo.id]: { record: cached, failure: watchErrorMessage(error, navigator.onLine) },
+            [repo.id]: { record: cached, localOnly, failure: watchErrorMessage(error, navigator.onLine) },
           }));
           if (stopped) break;
           failed++;
@@ -145,5 +174,5 @@ export function useWatchlistRefresh({
     if (batch?.stopped) return refresh(repos, true, batch);
   }
 
-  return { getEntry, forgetEntry, refresh, resume, cancel, activeId, busy, batch };
+  return { getEntry, forgetEntry, markRead, refresh, resume, cancel, activeId, busy, batch };
 }

@@ -9,6 +9,7 @@ interface Props {
   busy: boolean;
   loading: boolean;
   onRefresh: () => void;
+  onMarkRead: () => void;
 }
 
 export default function WatchlistStatus({
@@ -18,6 +19,7 @@ export default function WatchlistStatus({
   busy,
   loading,
   onRefresh,
+  onMarkRead,
 }: Props) {
   return (
     <div className="space-y-1 rounded-lg border border-border px-3 py-2 text-sm text-text-secondary">
@@ -38,18 +40,13 @@ export default function WatchlistStatus({
         {record ? (
           <>
             <p className="break-all">
-              {record.newRelease && <strong>有新 Release · </strong>}
+              {record.newRelease && <strong>有未读 Release 更新 · </strong>}
               {record.snapshot.release
                 ? `最新稳定版：${record.snapshot.release.tag}`
                 : "暂无稳定 Release"}
               {" · "}
-              {record.archiveChanged
-                ? record.snapshot.archived
-                  ? "已变更为归档"
-                  : "已取消归档"
-                : record.snapshot.archived
-                  ? "已归档"
-                  : "未归档"}
+              {record.archiveChanged && <strong>归档状态有未读变化 · </strong>}
+              {record.snapshot.archived ? "已归档" : "未归档"}
             </p>
             <p>上次成功检查：{new Date(record.snapshot.checkedAt).toLocaleString()}</p>
           </>
@@ -59,6 +56,17 @@ export default function WatchlistStatus({
         {message && <p>{message}</p>}
         {!online && <p>离线，无法刷新。</p>}
       </div>
+      {record && (record.newRelease || record.archiveChanged) && (
+        <button
+          type="button"
+          className="btn-secondary"
+          aria-label={`将 ${repo.fullName} 的关注变化标为已读`}
+          disabled={busy}
+          onClick={onMarkRead}
+        >
+          标为已读
+        </button>
+      )}
       {failure && <p role="alert">{failure}</p>}
     </div>
   );

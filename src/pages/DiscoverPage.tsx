@@ -588,6 +588,7 @@ function Discover({ token, login, userId }: { token: string; login: string; user
                   busy={watchlist.busy}
                   loading={watchlist.activeId === repo.id}
                   onRefresh={() => void watchlist.refresh([repo])}
+                  onMarkRead={() => watchlist.markRead(repo.id)}
                 />
               )}
               <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border pt-3">

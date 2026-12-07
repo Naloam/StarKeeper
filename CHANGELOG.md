@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 本地收藏的未读版本和归档变化不会在再次刷新时消失，可手动标为已读。
+
 - Gist 查找兼容旧描述、文件名和分页列表，出现重复时由用户选择。
 - 标签、笔记、收藏夹、摘要、清理、归档和离线补交使用字段级日志，保留独立设备的修改。
 - 使用数字仓库 ID 持久化摘要与健康度，并保留和迁移旧键。
