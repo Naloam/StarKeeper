@@ -47,6 +47,7 @@ export default function MatchReport({
   const runAnalysis = async () => {
     if (
       !report ||
+      report.comparisonUnavailable ||
       working ||
       !key ||
       !window.confirm(
@@ -100,6 +101,11 @@ export default function MatchReport({
           <p role="status">正在读取项目与来源…</p>
         ) : (
           <div className="space-y-4 text-sm">
+            {report.comparisonUnavailable && (
+              <p role="status" className="rounded border border-border p-2 text-text-secondary">
+                暂时无法读取「我的项目」的公开资料。候选仓库资料仍可查看，请检查对照仓库或稍后重试。
+              </p>
+            )}
             <section>
               <h3 className="font-semibold">项目事实</h3>
               <p className="text-text-secondary">
@@ -161,7 +167,7 @@ export default function MatchReport({
                 ))}
               </ul>
             </section>
-            {key ? (
+            {key && !report.comparisonUnavailable ? (
               <div className="space-y-2 border-t border-border pt-3">
                 <button
                   type="button"
