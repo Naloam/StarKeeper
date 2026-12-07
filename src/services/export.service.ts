@@ -14,7 +14,7 @@ type ExportStats = Partial<Omit<StatsReport, "basic">> & { basic?: Partial<Stats
  * Markdown 表格单元格转义：用户自由文本（如标签）里的竖线会把表格
  * 撑出多余列，按 GFM 约定转义为 \|。
  */
-function escapeMarkdownCell(value) {
+function escapeMarkdownCell(value: unknown) {
   return String(value ?? "").replace(/\|/g, "\\|");
 }
 
@@ -22,7 +22,7 @@ function escapeMarkdownCell(value) {
  * CSV 单元格：含逗号/引号/换行时加引号并对引号翻倍（RFC 4180）。
  * 标签是用户自由文本，可能包含任意字符。
  */
-function csvCell(value) {
+function csvCell(value: unknown) {
   const s = String(value ?? "");
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
