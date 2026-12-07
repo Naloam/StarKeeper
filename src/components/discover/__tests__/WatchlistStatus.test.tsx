@@ -8,6 +8,7 @@ import {
   type WatchSnapshot,
 } from "../../../services/watchlist.service";
 import WatchlistStatus from "../WatchlistStatus";
+import { useWatchlistRefresh } from "../../../hooks/useWatchlistRefresh";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), getLatestRelease: vi.fn() }));
 vi.mock("../../../services/github.service", () => ({
@@ -32,8 +33,22 @@ const releaseData = (id: number) => ({
   published_at: `2026-11-${String(id).padStart(2, "0")}T00:00:00Z`,
 });
 
+function WatchRow({ online, userId }: { online: boolean; userId: number }) {
+  const result = useWatchlistRefresh({ token: "test", userId, enabled: true, online });
+  return (
+    <WatchlistStatus
+      repo={repo}
+      entry={result.getEntry(repo.id)}
+      online={online}
+      busy={result.busy}
+      loading={result.activeId === repo.id}
+      onRefresh={() => void result.refresh([repo])}
+    />
+  );
+}
+
 function renderWatchlist(online = true, userId = 42) {
-  return render(<WatchlistStatus repo={repo} token="test" userId={userId} online={online} />);
+  return render(<WatchRow userId={userId} online={online} />);
 }
 
 const refresh = () =>

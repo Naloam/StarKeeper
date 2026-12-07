@@ -1,15 +1,10 @@
-import type { ReactNode } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, type ReactNode } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DiscoverPage from "../../../pages/DiscoverPage";
 import { readWatchRecord } from "../../../services/watchlist.service";
 
-const api = vi.hoisted(() => ({
-  get: vi.fn().mockResolvedValue({
-    data: { id: 1, name: "example", owner: { login: "dev" }, archived: false },
-  }),
-  getLatestRelease: vi.fn().mockRejectedValue({ status: 404 }),
-}));
+const api = vi.hoisted(() => ({ get: vi.fn(), getLatestRelease: vi.fn() }));
 
 vi.mock("../../../services/github.service", () => ({
   createOctokitClient: () => ({ repos: api }),
@@ -25,41 +20,53 @@ vi.mock("../../../store", () => {
   };
 });
 vi.mock("../../../services/session-stars.service", () => ({
-  loadSessionStars: vi.fn().mockResolvedValue([]),
+  loadSessionStars: async () => [],
 }));
 vi.mock("../../../services/discovery.service", () => ({
   buildQueries: () => [],
   dedupeCandidates: (value: unknown) => value,
-  discoverRepos: vi.fn().mockResolvedValue({ repos: [] }),
+  discoverRepos: async () => ({ repos: [] }),
 }));
 
+const savedRepo = (id: number, name: string) => ({
+  id,
+  name,
+  fullName: `dev/${name}`,
+  owner: { login: "dev" },
+  htmlUrl: `https://github.com/dev/${name}`,
+  topics: [],
+  stargazersCount: 0,
+  createdAt: "",
+  pushedAt: "",
+});
+
+const first = savedRepo(1, "example");
+const second = savedRepo(2, "second");
+const third = savedRepo(3, "third");
+const open = (...saved: ReturnType<typeof savedRepo>[]) => {
+  localStorage.setItem("starkeeper-discover-v1:42", JSON.stringify({ saved }));
+  render(<DiscoverPage />);
+  fireEvent.click(screen.getByRole("button", { name: `本地收藏 (${saved.length})` }));
+};
+
+const batchButton = () => screen.getByRole("button", { name: "一键刷新本地收藏" });
+const batchStatus = () => screen.getByRole("status", { name: "批量刷新进度" });
+
+beforeEach(() => {
+  api.get.mockReset().mockImplementation(async ({ repo }) => {
+    const item = [first, second, third].find((candidate) => candidate.name === repo);
+    return { data: { ...item, archived: false } };
+  });
+  api.getLatestRelease.mockReset().mockRejectedValue({ status: 404 });
+});
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 it("opens the watch controls from existing local favorites and removes the baseline on unsave", async () => {
-  localStorage.setItem(
-    "starkeeper-discover-v1:42",
-    JSON.stringify({
-      saved: [
-        {
-          id: 1,
-          name: "example",
-          fullName: "dev/example",
-          owner: { login: "dev" },
-          htmlUrl: "https://github.com/dev/example",
-          topics: [],
-          stargazersCount: 0,
-          createdAt: "",
-          pushedAt: "",
-        },
-      ],
-    }),
-  );
-
-  render(<DiscoverPage />);
-  fireEvent.click(screen.getByRole("button", { name: "本地收藏 (1)" }));
+  open(first);
   expect(api.get).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "刷新 dev/example 的关注状态" }));
   await screen.findByText("已建立基线，本次不计为变化。");
@@ -68,4 +75,100 @@ it("opens the watch controls from existing local favorites and removes the basel
   fireEvent.click(screen.getByRole("button", { name: "取消收藏" }));
   expect(screen.getByText("还没有收藏的项目。")).toBeTruthy();
   expect(readWatchRecord(42, 1)).toBeUndefined();
+});
+
+it("runs batch requests sequentially, keeps successes, and shows which repo did not run after a rate limit", async () => {
+  const calls: string[] = [];
+  let finishFirst: () => void = () => {};
+  api.getLatestRelease.mockImplementation(async ({ repo }) => {
+    calls.push(repo);
+    if (repo === first.name) {
+      return new Promise((resolve) => {
+        finishFirst = () =>
+          resolve({
+            data: {
+              id: 5,
+              tag_name: "v5",
+              published_at: "2026-11-05T00:00:00Z",
+            },
+          });
+      });
+    }
+    throw { status: 429 };
+  });
+  open(first, second, third);
+  fireEvent.click(batchButton());
+
+  await waitFor(() => expect(calls).toEqual(["example"]));
+  expect(api.get).toHaveBeenCalledTimes(1);
+  expect((batchButton() as HTMLButtonElement).disabled).toBe(true);
+  expect(
+    (screen.getByRole("button", { name: "刷新 dev/third 的关注状态" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+
+  await act(async () => finishFirst());
+  await screen.findByText(/GitHub 限流，已停止后续请求/);
+  expect(batchStatus().textContent).toContain("成功 1，失败 1，未完成 1");
+  expect(batchStatus().textContent).toContain("dev/third");
+  expect(calls).toEqual(["example", "second"]);
+  expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v5");
+  expect(readWatchRecord(42, 2)).toBeUndefined();
+  expect(readWatchRecord(42, 3)).toBeUndefined();
+});
+
+it("continues after an ordinary repository failure", async () => {
+  api.get.mockRejectedValueOnce({ status: 404 });
+  open(first, second);
+  fireEvent.click(batchButton());
+  await screen.findByText(/成功 1，失败 1，未完成 0/);
+  expect(api.get.mock.calls.map(([request]) => request.repo)).toEqual(["example", "second"]);
+  expect(readWatchRecord(42, 1)).toBeUndefined();
+  expect(readWatchRecord(42, 2)?.snapshot.release).toBeNull();
+});
+
+it("cancels active and remaining work when requested, without writing a baseline", async () => {
+  let finish: () => void = () => {};
+  api.getLatestRelease.mockReturnValue(
+    new Promise((resolve) => {
+      finish = () =>
+        resolve({ data: { id: 1, tag_name: "v1", published_at: "2026-11-01T00:00:00Z" } });
+    }),
+  );
+  open(first, second);
+  fireEvent.click(batchButton());
+  await waitFor(() => expect(api.getLatestRelease).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "停止刷新" }));
+  expect(api.getLatestRelease.mock.calls[0][0].request.signal.aborted).toBe(true);
+  await act(async () => finish());
+  await screen.findByText(/已停止刷新/);
+  expect(batchStatus().textContent).toContain("未完成 2");
+  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(readWatchRecord(42, 1)).toBeUndefined();
+});
+
+it("stops on a mid-batch disconnect and preserves the checked result", async () => {
+  const online = vi.spyOn(Navigator.prototype, "onLine", "get").mockReturnValue(true);
+  let finish: () => void = () => {};
+  api.getLatestRelease.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = () =>
+        resolve({ data: { id: 1, tag_name: "v1", published_at: "2026-11-01T00:00:00Z" } });
+    }),
+  );
+  open(first, second);
+  fireEvent.click(batchButton());
+  await waitFor(() => expect(api.getLatestRelease).toHaveBeenCalledTimes(1));
+
+  online.mockReturnValue(false);
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+    finish();
+  });
+  await screen.findByText(/网络已断开，已停止后续请求/);
+  expect(batchStatus().textContent).toContain("成功 1，失败 0，未完成 1");
+  expect(batchStatus().textContent).toContain("dev/second");
+  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v1");
+  expect((batchButton() as HTMLButtonElement).disabled).toBe(true);
 });

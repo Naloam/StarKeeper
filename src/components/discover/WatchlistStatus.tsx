@@ -1,67 +1,24 @@
-import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { PublicRepo } from "../../types/discovery";
-import {
-  compareWatchSnapshots,
-  fetchWatchSnapshot,
-  readWatchRecord,
-  saveWatchRecord,
-  watchErrorMessage,
-} from "../../services/watchlist.service";
+import type { WatchlistEntry } from "../../hooks/useWatchlistRefresh";
 
 interface Props {
   repo: PublicRepo;
-  token: string;
-  userId: number;
+  entry: WatchlistEntry;
   online: boolean;
+  busy: boolean;
+  loading: boolean;
+  onRefresh: () => void;
 }
 
-export default function WatchlistStatus({ repo, token, userId, online }: Props) {
-  const [record, setRecord] = useState(() => readWatchRecord(userId, repo.id));
-  const [message, setMessage] = useState("");
-  const [failure, setFailure] = useState("");
-  const [loading, setLoading] = useState(false);
-  const pending = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    return () => {
-      pending.current?.abort();
-      pending.current = null;
-    };
-  }, []);
-
-  async function refresh() {
-    if (!online || pending.current) return;
-    const controller = new AbortController();
-    pending.current = controller;
-    setLoading(true);
-    setFailure("");
-    setMessage("");
-
-    try {
-      const snapshot = await fetchWatchSnapshot(token, repo, controller.signal);
-      if (controller.signal.aborted) return;
-      // Read again so another tab's most recent successful check is the baseline.
-      const previous = readWatchRecord(userId, repo.id) ?? record;
-      const next = compareWatchSnapshots(previous?.snapshot, snapshot);
-      setRecord(next);
-      if (!previous) setMessage("已建立基线，本次不计为变化。");
-      else if (!next.newRelease && !next.archiveChanged) setMessage("未发现新版本或归档变化。");
-      try {
-        saveWatchRecord(userId, repo.id, next);
-      } catch {
-        setFailure("浏览器存储不可用，本次结果只保留在当前页面。");
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) setFailure(watchErrorMessage(error, navigator.onLine));
-    } finally {
-      if (pending.current === controller) {
-        pending.current = null;
-        setLoading(false);
-      }
-    }
-  }
-
+export default function WatchlistStatus({
+  repo,
+  entry: { record, message, failure },
+  online,
+  busy,
+  loading,
+  onRefresh,
+}: Props) {
   return (
     <div className="space-y-1 rounded-lg border border-border px-3 py-2 text-sm text-text-secondary">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -70,8 +27,8 @@ export default function WatchlistStatus({ repo, token, userId, online }: Props) 
           type="button"
           className="btn-secondary"
           aria-label={`刷新 ${repo.fullName} 的关注状态`}
-          disabled={!online || loading}
-          onClick={() => void refresh()}
+          disabled={!online || busy}
+          onClick={onRefresh}
         >
           <RefreshCw size={14} aria-hidden="true" />
           {loading ? "正在刷新…" : "刷新关注状态"}

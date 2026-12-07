@@ -6,6 +6,7 @@ import InterestPanel from "../components/discover/InterestPanel";
 import ProjectPicker from "../components/discover/ProjectPicker";
 import MatchReport from "../components/discover/MatchReport";
 import WatchlistStatus from "../components/discover/WatchlistStatus";
+import { useWatchlistRefresh } from "../hooks/useWatchlistRefresh";
 import { forgetWatchRecord } from "../services/watchlist.service";
 import { useAuthStore, useStarsStore } from "../store";
 import { buildQueries, dedupeCandidates, discoverRepos } from "../services/discovery.service";
@@ -93,6 +94,8 @@ function Discover({ token, login, userId }: { token: string; login: string; user
   const [loading, setLoading] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [savedOnly, setSavedOnly] = useState(false);
+  const watchlist = useWatchlistRefresh({ token, userId, enabled: savedOnly, online });
+  const { batch } = watchlist;
   const [panel, setPanel] = useState<"interest" | "project">();
   const [details, setDetails] = useState<PublicRepo>();
   const [starring, setStarring] = useState<number>();
@@ -225,6 +228,7 @@ function Discover({ token, login, userId }: { token: string; login: string; user
     }
 
     if (updateSettings({ saved: saved.filter((item) => item.id !== repo.id) })) {
+      watchlist.forgetEntry(repo.id);
       try {
         forgetWatchRecord(userId, repo.id);
       } catch {
@@ -360,9 +364,46 @@ function Discover({ token, login, userId }: { token: string; login: string; user
             </button>
           </div>
           {savedOnly ? (
-            <p className="text-sm text-text-secondary">
-              收藏保存在当前浏览器，支持未 Star 的项目。手动刷新可查看各项目的新稳定版本和归档变化。
-            </p>
+            <div className="space-y-2 text-sm text-text-secondary">
+              <p>收藏保存在当前浏览器，支持未 Star 的项目。刷新可查看新稳定版本和归档变化。</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={!online || watchlist.busy || !saved.length}
+                  onClick={() => void watchlist.refresh(saved, true)}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                  一键刷新本地收藏
+                </button>
+                {watchlist.busy && (
+                  <button type="button" className="btn-secondary" onClick={watchlist.cancel}>
+                    停止刷新
+                  </button>
+                )}
+              </div>
+              {batch && (
+                <div role="status" aria-label="批量刷新进度">
+                  <p>
+                    共 {batch.total} 项：成功 {batch.successful}，失败 {batch.failed}，未完成{" "}
+                    {batch.unchecked.length}。
+                    {batch.stopped === "rate-limit" && " GitHub 限流，已停止后续请求。"}
+                    {batch.stopped === "offline" && " 网络已断开，已停止后续请求。"}
+                    {batch.stopped === "cancelled" && " 已停止刷新。"}
+                  </p>
+                  {!watchlist.busy && batch.unchecked.length > 0 && (
+                    <details>
+                      <summary>查看未完成的仓库</summary>
+                      <ul className="list-disc pl-5">
+                        {batch.unchecked.map((repo) => (
+                          <li key={repo.id}>{repo.fullName}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </div>
+              )}
+            </div>
           ) : (
             <>
               <p className="text-sm text-text-secondary">
@@ -526,7 +567,14 @@ function Discover({ token, login, userId }: { token: string; login: string; user
                 <p className="text-sm text-text-primary">{reasons.join(" · ")}</p>
               )}
               {savedOnly && (
-                <WatchlistStatus repo={repo} token={token} userId={userId} online={online} />
+                <WatchlistStatus
+                  repo={repo}
+                  entry={watchlist.getEntry(repo.id)}
+                  online={online}
+                  busy={watchlist.busy}
+                  loading={watchlist.activeId === repo.id}
+                  onRefresh={() => void watchlist.refresh([repo])}
+                />
               )}
               <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border pt-3">
                 <button
@@ -541,6 +589,7 @@ function Discover({ token, login, userId }: { token: string; login: string; user
                   type="button"
                   className="btn-secondary"
                   aria-pressed={savedIds.has(repo.id)}
+                  disabled={watchlist.busy}
                   onClick={() => toggleSaved(repo)}
                 >
                   {savedIds.has(repo.id) ? "取消收藏" : "收藏到本机"}
