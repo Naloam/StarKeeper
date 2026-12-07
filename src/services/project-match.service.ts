@@ -210,8 +210,13 @@ export async function buildProjectMatch(
 ) {
   const [details, target] = await Promise.all([
     getEvidence(candidate, signal),
-    project && getEvidence(project.repo, signal),
+    project && getEvidence(project.repo, signal).catch((error: unknown) => {
+      if (signal?.aborted) throw error;
+      // A missing comparison should not discard independently retrieved candidate facts.
+      return undefined;
+    }),
   ]);
+  const comparisonUnavailable = !!project && !target;
   const context = project && target ? { ...project, repo: target.repo } : undefined;
   const match = context ? projectSignals(details.repo, context) : undefined;
   const sameDependencies = details.dependencies.filter((value) =>
@@ -222,7 +227,9 @@ export async function buildProjectMatch(
     !!target?.repo.licenseId &&
     details.repo.licenseId !== target.repo.licenseId;
   const relation = !context
-    ? "选择自己的项目后可比对目标、话题和依赖"
+    ? comparisonUnavailable
+      ? "只展示候选仓库的资料，不作匹配判断。"
+      : "选择自己的项目后可比对目标、话题和依赖"
     : sameDependencies.length || match?.keywords.length
       ? "可作为集成或模块替换候选，需检查 API 与依赖版本"
       : match?.topics.length
@@ -254,6 +261,7 @@ export async function buildProjectMatch(
   return {
     details,
     target,
+    comparisonUnavailable,
     relation,
     next,
     risks,
@@ -268,6 +276,8 @@ export async function buildProjectMatch(
 export type ProjectReport = Awaited<ReturnType<typeof buildProjectMatch>>;
 
 export async function analyzeProjectMatch(report: ProjectReport, signal?: AbortSignal) {
+  if (report.comparisonUnavailable)
+    throw new Error("对照仓库资料不可用，无法完成匹配分析");
   const evidence = await Promise.all(
     [report.details.repo, ...(report.target ? [report.target.repo] : [])].map((repo) =>
       getEvidence(repo, signal, true),
