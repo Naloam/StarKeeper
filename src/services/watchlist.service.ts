@@ -9,6 +9,7 @@ interface Release {
 
 export interface WatchSnapshot {
   checkedAt: number;
+  observedAt?: number;
   archived: boolean;
   release: Release | null;
 }
@@ -33,6 +34,7 @@ export function readWatchRecord(userId: number, repoId: number): WatchRecord | u
     if (
       typeof snapshot?.checkedAt === "number" &&
       Number.isFinite(snapshot.checkedAt) &&
+      (snapshot.observedAt === undefined || Number.isFinite(snapshot.observedAt)) &&
       typeof snapshot.archived === "boolean" &&
       typeof value.newRelease === "boolean" &&
       typeof value.archiveChanged === "boolean" &&
@@ -103,6 +105,8 @@ export async function fetchWatchSnapshot(
     });
   }
 
+  // The release lookup can finish much later than this metadata observation.
+  const observedAt = performance.timeOrigin + performance.now();
   let release: Release | null = null;
   try {
     const { data } = await repos.getLatestRelease({
@@ -119,7 +123,7 @@ export async function fetchWatchSnapshot(
     // This endpoint returns 404 for repositories without a stable release.
     if ((error as WatchError | null)?.status !== 404 || signal.aborted) throw error;
   }
-  return { archived: repo.archived, release, checkedAt: Date.now() };
+  return { archived: repo.archived, release, checkedAt: Date.now(), observedAt };
 }
 
 export function compareWatchSnapshots(

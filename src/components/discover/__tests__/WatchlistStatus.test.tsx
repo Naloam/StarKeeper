@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublicRepo } from "../../../types/discovery";
 import {
@@ -108,6 +108,50 @@ describe("local Watchlist", () => {
     await screen.findByText("本次未发现新版本或归档变化。");
     expect(readWatchRecord(42, 1)?.newRelease).toBe(false);
     expect(readWatchRecord(42, 1)?.snapshot.release?.tag).toBe("v2");
+  });
+
+  it("keeps a newer observation from another instance when a slow release lookup finishes last", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(10);
+    try {
+      render(
+        <>
+          <div aria-label="Tab A"><WatchRow online={true} userId={42} /></div>
+          <div aria-label="Tab B"><WatchRow online={true} userId={42} /></div>
+        </>,
+      );
+      const a = within(screen.getByLabelText("Tab A"));
+      const b = within(screen.getByLabelText("Tab B"));
+      const check = (tab: typeof a) =>
+        fireEvent.click(tab.getByRole("button", { name: "刷新 dev/example 的关注状态" }));
+      check(a);
+      await a.findByText("已建立基线，本次不计为变化。");
+
+      clock.mockReturnValue(20);
+      let finish: () => void = () => {};
+      api.getLatestRelease.mockReturnValueOnce(new Promise((resolve) => {
+        finish = () => resolve({ data: releaseData(1) });
+      }));
+      check(a);
+      await waitFor(() => expect(api.getLatestRelease).toHaveBeenCalledTimes(2));
+
+      clock.mockReturnValue(30);
+      api.get.mockResolvedValue({ data: repoData(true) });
+      api.getLatestRelease.mockResolvedValue({ data: releaseData(2) });
+      check(b);
+      await b.findByText(/归档状态有未读变化/);
+      const newer = readWatchRecord(42, 1);
+      expect(newer?.snapshot.archived).toBe(true);
+      expect(newer?.snapshot.release?.tag).toBe("v2");
+
+      clock.mockReturnValue(40);
+      await act(async () => finish());
+      await a.findByText("已保留较新的关注状态。");
+      expect(a.getByText(/归档状态有未读变化/)).toBeTruthy();
+      expect(a.getByRole("status").textContent).toContain("最新稳定版：v2 · 归档状态有未读变化 · 已归档");
+      expect(readWatchRecord(42, 1)).toEqual(newer);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("shows cached status offline and isolates records between accounts", async () => {
