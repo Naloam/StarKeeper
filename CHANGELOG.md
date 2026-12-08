@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 本地收藏不再让较早读到的仓库状态因版本请求较慢而覆盖已保存的新结果。
+
 - Project Match 无法读取对照仓库时仍展示候选仓库资料，提示暂无对照结论和 AI 匹配分析。
 
 - Discover 重新选择同一仓库时保留项目目标与关键词，等待仓库查询时修改的收藏也不会丢失。

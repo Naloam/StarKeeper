@@ -126,7 +126,29 @@ export function useWatchlistRefresh({
             stopped = "cancelled";
             break;
           }
-          const previous = localOnly ? cached : readWatchRecord(userId, repo.id) ?? cached;
+          const stored = readWatchRecord(userId, repo.id);
+          const preferCache = localOnly && !!cached && (
+            !stored ||
+            (cached.snapshot.observedAt ?? cached.snapshot.checkedAt) >=
+              (stored.snapshot.observedAt ?? stored.snapshot.checkedAt)
+          );
+          const previous = preferCache ? cached : stored ?? cached;
+          const previousObservation = previous?.snapshot.observedAt;
+          if (previous && previousObservation !== undefined && snapshot.observedAt !== undefined &&
+              previousObservation > snapshot.observedAt) {
+            setEntries((current) => ({
+              ...current,
+              [repo.id]: {
+                record: previous,
+                localOnly: preferCache,
+                message: "已保留较新的关注状态。",
+              },
+            }));
+            successful++;
+            processed++;
+            report();
+            continue;
+          }
           const delta = compareWatchSnapshots(previous?.snapshot, snapshot);
           const message = !previous
             ? "已建立基线，本次不计为变化。"
