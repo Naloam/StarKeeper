@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { calculateTagStats } from "../stats.service";
 import {
   exportStatsReport,
   exportToMarkdown,
@@ -216,5 +217,28 @@ describe("escaping user-controlled text", () => {
     expect(csv).toContain('"frontend, react"');
     // 引号按 RFC 4180 翻倍
     expect(csv).toContain('"quote""inside"');
+  });
+});
+
+describe("tags that match Object prototype keys", () => {
+  const tags = ["__proto__", "constructor", "toString", "frontend"];
+  const metadata = { 1: { tags }, 2: { tags: ["__proto__", "frontend"] } };
+
+  it("exports tagged repositories without collisions", () => {
+    const md = exportToMarkdown(mockStars, metadata);
+    for (const tag of tags) {
+      expect(md).toContain(`## 🏷️ ${tag}\n\n### [react]`);
+    }
+    const group = md.split("## 🏷️ __proto__\n\n")[1].split("## 🏷️ ")[0];
+    expect(group).toContain("### [vue]");
+  });
+
+  it("counts every tag with numeric totals", () => {
+    expect(calculateTagStats(metadata)).toEqual([
+      { tag: "__proto__", count: 2, percentage: 100 },
+      { tag: "frontend", count: 2, percentage: 100 },
+      { tag: "constructor", count: 1, percentage: 50 },
+      { tag: "toString", count: 1, percentage: 50 },
+    ]);
   });
 });

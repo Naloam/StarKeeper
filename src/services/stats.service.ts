@@ -139,7 +139,7 @@ export function calculateLanguageStats(stars: readonly StarredRepo[]) {
  * @returns {Array} 标签统计数组
  */
 export function calculateTagStats(metadata: Metadata) {
-  const tagMap: Record<string, number> = {};
+  const tagMap: Record<string, number> = Object.create(null);
 
   Object.values(metadata).forEach((meta) => {
     if (meta.tags && Array.isArray(meta.tags)) {

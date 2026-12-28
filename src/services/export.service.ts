@@ -40,7 +40,7 @@ export function exportToMarkdown(stars: readonly ExportRepo[], metadata: Metadat
   markdown += `---\n\n`;
 
   // 按标签分组
-  const tagGroups: Record<string, ExportRepo[]> = {};
+  const tagGroups: Record<string, ExportRepo[]> = Object.create(null);
   const untagged: ExportRepo[] = [];
 
   stars.forEach((star) => {
