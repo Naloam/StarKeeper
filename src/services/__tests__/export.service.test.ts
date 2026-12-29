@@ -85,6 +85,23 @@ describe("export.service", () => {
       expect(md).toContain("frontend");
     });
 
+    it("preserves the same repository details in the untagged section", () => {
+      const repo = mockStars[0];
+      const details = {
+        notes: "Keep this note\nwith its second line",
+        aiSummary: { summary: "A summary", features: ["First feature", "Second feature"] },
+      };
+      const untagged = exportToMarkdown([repo], { [repo.id]: details });
+      const tagged = exportToMarkdown([repo], { [repo.id]: { ...details, tags: ["frontend"] } });
+      expect(untagged).toContain("## 📦 未分类");
+      expect(untagged).toContain("**笔记:**\nKeep this note\nwith its second line");
+      expect(untagged).toContain("**主要功能:**\n- First feature\n- Second feature");
+      expect(untagged).toContain("**更新于:**");
+      // The same repository block should be rendered regardless of grouping.
+      expect(untagged.split("### [react]")[1].split("\n---\n")[0])
+        .toEqual(tagged.split("### [react]")[1].split("\n---\n")[0]);
+    });
+
     it("should handle empty stars", () => {
       const md = exportToMarkdown([], {});
       expect(md).toContain("项目总数: 0");

@@ -27,6 +27,47 @@ function csvCell(value: unknown) {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+function renderMarkdownRepo(star: ExportRepo, metadata: Metadata) {
+  const repoMeta = metadata[star.id] || {};
+  let markdown = "";
+  markdown += `### [${star.name}](${star.htmlUrl})\n\n`;
+  markdown += `**Owner:** [@${star.owner.login}](${star.owner.htmlUrl})\n\n`;
+
+  if (star.description) {
+    markdown += `**描述:** ${star.description}\n\n`;
+  }
+
+  // AI 摘要
+  if (typeof repoMeta.aiSummary === "object" && repoMeta.aiSummary?.summary) {
+    markdown += `**AI 摘要:** ${repoMeta.aiSummary.summary}\n\n`;
+
+    if (repoMeta.aiSummary.features?.length) {
+      markdown += `**主要功能:**\n`;
+      repoMeta.aiSummary.features.forEach((feature) => {
+        markdown += `- ${feature}\n`;
+      });
+      markdown += `\n`;
+    }
+  }
+
+  // 笔记
+  if (repoMeta.notes) {
+    markdown += `**笔记:**\n${repoMeta.notes}\n\n`;
+  }
+
+  // 统计信息
+  markdown += `**统计:** ⭐ ${star.stargazersCount.toLocaleString()} | 🔀 ${star.forksCount.toLocaleString()}`;
+
+  if (star.language) {
+    markdown += ` | 💻 ${star.language}`;
+  }
+
+  markdown += `\n\n`;
+  markdown += `**更新于:** ${new Date(star.updatedAt).toLocaleDateString("zh-CN")}\n\n`;
+  markdown += `---\n\n`;
+  return markdown;
+}
+
 /**
  * 导出为 Markdown 格式（按标签分类）
  * @param {Array} stars - Stars 数据数组
@@ -66,42 +107,7 @@ export function exportToMarkdown(stars: readonly ExportRepo[], metadata: Metadat
     markdown += `## 🏷️ ${tag}\n\n`;
 
     tagGroups[tag].forEach((star) => {
-      const repoMeta = metadata[star.id] || {};
-      markdown += `### [${star.name}](${star.htmlUrl})\n\n`;
-      markdown += `**Owner:** [@${star.owner.login}](${star.owner.htmlUrl})\n\n`;
-
-      if (star.description) {
-        markdown += `**描述:** ${star.description}\n\n`;
-      }
-
-      // AI 摘要
-      if (typeof repoMeta.aiSummary === "object" && repoMeta.aiSummary?.summary) {
-        markdown += `**AI 摘要:** ${repoMeta.aiSummary.summary}\n\n`;
-
-        if (repoMeta.aiSummary.features?.length) {
-          markdown += `**主要功能:**\n`;
-          repoMeta.aiSummary.features.forEach((feature) => {
-            markdown += `- ${feature}\n`;
-          });
-          markdown += `\n`;
-        }
-      }
-
-      // 笔记
-      if (repoMeta.notes) {
-        markdown += `**笔记:**\n${repoMeta.notes}\n\n`;
-      }
-
-      // 统计信息
-      markdown += `**统计:** ⭐ ${star.stargazersCount.toLocaleString()} | 🔀 ${star.forksCount.toLocaleString()}`;
-
-      if (star.language) {
-        markdown += ` | 💻 ${star.language}`;
-      }
-
-      markdown += `\n\n`;
-      markdown += `**更新于:** ${new Date(star.updatedAt).toLocaleDateString("zh-CN")}\n\n`;
-      markdown += `---\n\n`;
+      markdown += renderMarkdownRepo(star, metadata);
     });
   });
 
@@ -110,26 +116,7 @@ export function exportToMarkdown(stars: readonly ExportRepo[], metadata: Metadat
     markdown += `## 📦 未分类\n\n`;
 
     untagged.forEach((star) => {
-      const repoMeta = metadata[star.id] || {};
-      markdown += `### [${star.name}](${star.htmlUrl})\n\n`;
-      markdown += `**Owner:** [@${star.owner.login}](${star.owner.htmlUrl})\n\n`;
-
-      if (star.description) {
-        markdown += `**描述:** ${star.description}\n\n`;
-      }
-
-      if (typeof repoMeta.aiSummary === "object" && repoMeta.aiSummary?.summary) {
-        markdown += `**AI 摘要:** ${repoMeta.aiSummary.summary}\n\n`;
-      }
-
-      markdown += `**统计:** ⭐ ${star.stargazersCount.toLocaleString()} | 🔀 ${star.forksCount.toLocaleString()}`;
-
-      if (star.language) {
-        markdown += ` | 💻 ${star.language}`;
-      }
-
-      markdown += `\n\n`;
-      markdown += `---\n\n`;
+      markdown += renderMarkdownRepo(star, metadata);
     });
   }
 
