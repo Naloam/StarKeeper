@@ -129,6 +129,17 @@ describe("export.service", () => {
       expect(csv).toContain('"Say ""hello"""');
     });
 
+    it("preserves quoted, comma-separated and multiline tag text in one CSV field", () => {
+      const csv = exportToCSV([mockStars[0]], {
+        1: {
+          tags: ['say "hello"', "a,b", "line\nbreak"],
+          notes: 'Note "here"',
+          aiSummary: { summary: 'Summary "here"' },
+        },
+      });
+      expect(csv).toContain(',"say ""hello""; a,b; line\nbreak","Note ""here""","Summary ""here"""\n');
+    });
+
     it("should include tags as semicolon-separated", () => {
       const csv = exportToCSV(mockStars, mockMetadata);
       expect(csv).toContain("frontend; favorite");

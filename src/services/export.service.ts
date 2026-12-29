@@ -139,7 +139,7 @@ export function exportToCSV(stars: readonly ExportRepo[], metadata: Metadata) {
 
   stars.forEach((star) => {
     const repoMeta = metadata[star.id] || {};
-    const tags = (repoMeta.tags || []).join("; ");
+    const tags = (repoMeta.tags || []).join("; ").replace(/"/g, '""');
     const notes = (repoMeta.notes || "").replace(/"/g, '""').replace(/\n/g, " ");
     const aiSummary = (
       typeof repoMeta.aiSummary === "object" ? repoMeta.aiSummary?.summary || "" : ""
