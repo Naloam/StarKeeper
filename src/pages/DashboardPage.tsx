@@ -436,7 +436,7 @@ export default function DashboardPage() {
 
     // 检查是否已有健康度数据且未过期（7天内）
     const existingHealth = repoMeta.healthScore;
-    if (existingHealth && existingHealth.cacheExpiry) {
+    if (existingHealth && !existingHealth.error && existingHealth.cacheExpiry) {
       const isExpired = new Date(existingHealth.cacheExpiry) < new Date();
       if (!isExpired) {
         // 直接显示现有数据
@@ -478,7 +478,7 @@ export default function DashboardPage() {
     const reposNeedingAnalysis = filteredStars.filter((star: StarredRepo) => {
       const repoMeta = metadata[star.id] || {};
       const existingHealth = repoMeta.healthScore;
-      if (!existingHealth) return true;
+      if (!existingHealth || existingHealth.error) return true;
       if (!existingHealth.cacheExpiry) return true;
       return new Date(existingHealth.cacheExpiry) < new Date();
     });
@@ -545,7 +545,7 @@ export default function DashboardPage() {
   // 显示健康度详情
   const handleShowHealthDetail = (repo: StarredRepo) => {
     const repoMeta = metadata[repo.id] || {};
-    if (repoMeta.healthScore) {
+    if (repoMeta.healthScore && !repoMeta.healthScore.error) {
       setSelectedHealthRepo({ repo, healthScore: repoMeta.healthScore });
       setShowHealthModal(true);
     } else {
@@ -1002,7 +1002,7 @@ function StarCard({
             </span>
           )}
           {/* 健康度徽章 */}
-          {healthScore && !isAnalyzing ? (
+          {healthScore && !healthScore.error && !isAnalyzing ? (
             <HealthBadge
               healthScore={healthScore}
               size="sm"
@@ -1116,7 +1116,7 @@ function StarListItem({
               </span>
             )}
             {/* 健康度徽章 */}
-            {healthScore && !isAnalyzing ? (
+            {healthScore && !healthScore.error && !isAnalyzing ? (
               <HealthBadge
                 healthScore={healthScore}
                 size="sm"

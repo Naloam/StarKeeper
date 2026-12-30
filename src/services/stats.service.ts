@@ -83,7 +83,7 @@ export function calculateHealthStats(stars: readonly StarredRepo[], metadata: Me
 
   stars.forEach((star) => {
     const repoMeta = metadata[star.id];
-    if (repoMeta?.healthScore) {
+    if (repoMeta?.healthScore && !repoMeta.healthScore.error) {
       const { score, level } = repoMeta.healthScore;
       healthDistribution[level] = (healthDistribution[level] || 0) + 1;
       totalScore += score;
