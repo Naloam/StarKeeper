@@ -4,7 +4,7 @@ import { readCache, writeCache } from "./browser-cache.service";
 import { getAllStarredRepos } from "./github.service";
 
 type Progress = (progress: { current: number; hasMore: boolean }) => void;
-const inflight = new Map<number, Promise<StarredRepo[]>>();
+const inflight = new Map<number, { epoch: number; operation: Promise<StarredRepo[]> }>();
 
 export async function loadSessionStars(
   token: string,
@@ -12,23 +12,28 @@ export async function loadSessionStars(
   progress?: Progress,
   refresh = false,
 ) {
+  const { sessionEpoch } = useAuthStore.getState();
+  const isCurrentSession = () => {
+    const auth = useAuthStore.getState();
+    return auth.accessToken === token && auth.user?.id === id && auth.sessionEpoch === sessionEpoch;
+  };
+  if (!isCurrentSession()) throw new Error("登录会话已切换");
   const current: StarredRepo[] = useStarsStore.getState().stars;
   if (!refresh && current.length) return current;
   const pending = inflight.get(id);
-  if (pending) return pending;
+  if (pending?.epoch === sessionEpoch) return pending.operation;
   const load = async () => {
     const key = `stars-v04:${id}`;
     const cached = await readCache<StarredRepo[]>(key);
-    if (
-      cached &&
-      (!current.length || !navigator.onLine) &&
-      useAuthStore.getState().accessToken === token
-    ) {
+    if (cached && (!current.length || !navigator.onLine) && isCurrentSession()) {
       useStarsStore.getState().setStars(cached);
     }
+    if (!isCurrentSession()) throw new Error("登录会话已切换");
     if (!navigator.onLine && cached) return cached;
-    const stars = await getAllStarredRepos(token, progress);
-    if (useAuthStore.getState().accessToken === token) {
+    const stars = await getAllStarredRepos(token, progress ? (value) => {
+      if (isCurrentSession()) progress(value);
+    } : undefined);
+    if (isCurrentSession()) {
       useStarsStore.getState().setStars(stars);
       await writeCache(
         key,
@@ -38,10 +43,10 @@ export async function loadSessionStars(
     return stars;
   };
   const operation = load();
-  inflight.set(id, operation);
+  inflight.set(id, { epoch: sessionEpoch, operation });
   try {
     return await operation;
   } finally {
-    if (inflight.get(id) === operation) inflight.delete(id);
+    if (inflight.get(id)?.operation === operation) inflight.delete(id);
   }
 }

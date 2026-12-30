@@ -9,6 +9,7 @@ interface AuthState {
   isAuthenticated: boolean;
   user: User | null;
   accessToken: string | null;
+  sessionEpoch: number;
   gistId: string | null;
   login: (user: User, token: string, gistId?: string | null) => void;
   logout: () => void;
@@ -108,15 +109,20 @@ export const useAuthStore = create<AuthState>()(
       isAuthenticated: false,
       user: null,
       accessToken: null,
+      sessionEpoch: 0,
       gistId: null,
 
       // Actions
       login: (user, accessToken, gistId = null) => {
-        if (get().user?.id !== user.id) useStarsStore.getState().clearStars();
+        const previous = get();
+        const changed = !previous.isAuthenticated || previous.user?.id !== user.id ||
+          previous.accessToken !== accessToken;
+        if (changed) useStarsStore.getState().clearStars();
         set({
           isAuthenticated: true,
           user,
           accessToken,
+          sessionEpoch: previous.sessionEpoch + Number(changed),
           gistId,
         });
       },
@@ -126,6 +132,7 @@ export const useAuthStore = create<AuthState>()(
           isAuthenticated: false,
           user: null,
           accessToken: null,
+          sessionEpoch: get().sessionEpoch + 1,
           gistId: null,
         });
         // 清除其他 store
