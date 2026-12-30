@@ -65,7 +65,7 @@ interface ActiveFilter {
 
 export default function DashboardPage() {
   const navigate = useNavigate();
-  const { accessToken, gistId, user } = useAuthStore();
+  const { accessToken, gistId, user, sessionEpoch } = useAuthStore();
   const { stars, filteredStars, setLoading, loading, metadata, getAllTags, collections } =
     useStarsStore();
   const [progress, setProgress] = useState<{ current: number; hasMore: boolean }>({
@@ -125,7 +125,7 @@ export default function DashboardPage() {
     if (accessToken && stars.length === 0) {
       void loadStars(false);
     }
-  }, [accessToken]);
+  }, [accessToken, sessionEpoch]);
 
   // 生成统计数据
   useEffect(() => {
@@ -253,9 +253,11 @@ export default function DashboardPage() {
     try {
       await loadSessionStars(accessToken, user.id, setProgress, refresh);
     } catch (error) {
-      toast.error("加载失败：" + (error as Error).message);
+      if (useAuthStore.getState().sessionEpoch === sessionEpoch) {
+        toast.error("加载失败：" + (error as Error).message);
+      }
     } finally {
-      setLoading(false);
+      if (useAuthStore.getState().sessionEpoch === sessionEpoch) setLoading(false);
     }
   };
 
