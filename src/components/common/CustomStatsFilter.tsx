@@ -107,11 +107,11 @@ export default function CustomStatsFilter({
           case "hasHealth":
             return (
               filter.value === null ||
-              (filter.value ? !!repoMeta.healthScore : !repoMeta.healthScore)
+              (filter.value ? !!repoMeta.healthScore && !repoMeta.healthScore.error : !repoMeta.healthScore || !!repoMeta.healthScore.error)
             );
 
           case "healthLevel":
-            return !filter.value || repoMeta.healthScore?.level === filter.value;
+            return !filter.value || (!repoMeta.healthScore?.error && repoMeta.healthScore?.level === filter.value);
 
           case "dateRange":
             if (!filter.value) return true;

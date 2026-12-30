@@ -9,7 +9,7 @@ type CleanupRepo = Pick<StarredRepo, "id" | "updatedAt"> &
   >;
 type CleanupMetadata = Record<
   string,
-  Pick<RepoMetadata, "tags" | "notes" | "aiSummary"> & { healthScore?: { score: number } }
+  Pick<RepoMetadata, "tags" | "notes" | "aiSummary"> & { healthScore?: { score: number; error?: string } }
 >;
 export type CleanupReport = ReturnType<typeof generateCleanupSuggestions<StarredRepo>>;
 
@@ -38,7 +38,7 @@ export function detectAbandonedRepos<T extends Pick<CleanupRepo, "id" | "updated
       const lastUpdate = new Date(star.updatedAt);
 
       // 规则：健康度 < 30 且 1年以上未更新
-      const isLowHealth = healthScore && healthScore.score < 30;
+      const isLowHealth = healthScore && !healthScore.error && healthScore.score < 30;
       const isOutdated = lastUpdate < oneYearAgo;
       const isArchived = star.archived;
 

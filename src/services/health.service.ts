@@ -84,18 +84,8 @@ export async function calculateHealthScore(
 
     return result;
   } catch (error) {
-    // 返回默认的低分
-    return {
-      score: 0,
-      activity: 0,
-      community: 0,
-      maintenance: 0,
-      level: "critical",
-      details: {},
-      error: "GitHub 健康度查询未完成",
-      calculatedAt: new Date().toISOString(),
-      cacheExpiry: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-    };
+    // A failed query is not evidence of project abandonment.
+    throw new Error("GitHub 健康度查询未完成，请稍后重试");
   }
 }
 
@@ -241,10 +231,10 @@ export function getHealthLevel(score: number): HealthScore["level"] {
  */
 export function detectStaleRepo(
   repo: Pick<StarredRepo, "pushedAt">,
-  healthScore: Pick<HealthScore, "score">,
+  healthScore: Pick<HealthScore, "score" | "error">,
 ) {
   // 条件: 健康度 < 30 且最后更新 > 365天
-  if (healthScore.score < 30) {
+  if (!healthScore.error && healthScore.score < 30) {
     const daysSinceUpdate = Math.floor(
       (Date.now() - new Date(repo.pushedAt).getTime()) / (1000 * 60 * 60 * 24),
     );
@@ -260,6 +250,9 @@ export function detectStaleRepo(
  * @returns {Object} - { trend, recommendation }
  */
 export function analyzeActivity(repo: Pick<StarredRepo, "pushedAt">, healthScore: HealthScore) {
+  if (healthScore.error) {
+    return { trend: "unknown", recommendation: "健康度查询未完成，请重新分析。", suggestions: [] };
+  }
   const { score, details } = healthScore;
   let trend = "stable";
   let recommendation = "";

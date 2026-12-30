@@ -14,7 +14,7 @@ interface HealthBadgeProps {
  * 显示项目的健康度评分和等级
  */
 const HealthBadge = ({ healthScore, size = "md", showScore = true, onClick }: HealthBadgeProps) => {
-  if (!healthScore) return null;
+  if (!healthScore || healthScore.error) return null;
 
   const { score, level } = healthScore;
 
