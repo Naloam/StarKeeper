@@ -341,11 +341,14 @@ export function generateCleanupSuggestions<T extends CleanupRepo>(
   const similar = detectSimilarRepos(stars, metadata);
   const lowEngagement = detectLowEngagementRepos(stars, metadata);
 
-  // 计算可清理的总数
-  const potentialCleanupCount =
-    abandoned.length +
-    similar.reduce((sum, group) => sum + group.repos.length - 1, 0) + // 每组保留1个
-    Math.floor(lowEngagement.length * 0.5); // 假设50%真的不需要
+  // Count unique candidates for review, not an estimate of repos to unstar.
+  const candidates = new Set([
+    ...abandoned.map((repo) => repo.id),
+    ...similar.flatMap((group) => group.repos.filter((repo) => repo.id !== group.recommended.id)
+      .map((repo) => repo.id)),
+    ...lowEngagement.map((repo) => repo.id),
+  ]);
+  const potentialCleanupCount = candidates.size;
 
   return {
     summary: {
@@ -355,7 +358,7 @@ export function generateCleanupSuggestions<T extends CleanupRepo>(
       similarReposCount: similar.reduce((sum, group) => sum + group.repos.length, 0),
       lowEngagementCount: lowEngagement.length,
       potentialCleanupCount,
-      cleanupPercentage: Math.round((potentialCleanupCount / stars.length) * 100),
+      cleanupPercentage: stars.length ? Math.round((potentialCleanupCount / stars.length) * 100) : 0,
     },
     categories: {
       abandoned,

@@ -142,6 +142,44 @@ describe("cleanup.service", () => {
   });
 
   describe("generateCleanupSuggestions", () => {
+    it("reports zero candidates and zero percentage on an empty collection", () => {
+      const report = generateCleanupSuggestions([], {});
+      expect(report.summary.potentialCleanupCount).toBe(0);
+      expect(report.summary.cleanupPercentage).toBe(0);
+    });
+
+    it("counts each review candidate once despite overlap between categories", () => {
+      const stars = [1, 2, 3].map(id => ({
+        id, name: "similar-tool", archived: true, updatedAt: "2023-01-01",
+        starredAt: "2023-01-01", stargazersCount: 10, language: "TS",
+      }));
+      const report = generateCleanupSuggestions(stars, {});
+      expect(report.categories.abandoned).toHaveLength(3);
+      expect(report.categories.similar).toHaveLength(1);
+      expect(report.categories.lowEngagement).toHaveLength(3);
+      expect(report.summary.potentialCleanupCount).toBe(3);
+      expect(report.summary.cleanupPercentage).toBe(100);
+    });
+
+    it("excludes the recommended similar repo unless another category flags it", () => {
+      const stars = [1, 2].map(id => ({
+        id, name: "same-tool", archived: false, updatedAt: new Date().toISOString(),
+        starredAt: new Date().toISOString(), stargazersCount: id * 100, language: "TS",
+      }));
+      const report = generateCleanupSuggestions(stars, {});
+      expect(report.categories.similar[0].recommended.id).toBe(2);
+      expect(report.summary.potentialCleanupCount).toBe(1);
+      expect(report.summary.cleanupPercentage).toBe(50);
+    });
+
+    it("counts one unorganized old star as a review candidate, not an estimated half", () => {
+      const report = generateCleanupSuggestions([
+        { id: 1, archived: false, updatedAt: new Date().toISOString(), starredAt: "2023-01-01" },
+      ], {});
+      expect(report.summary.potentialCleanupCount).toBe(1);
+      expect(report.summary.cleanupPercentage).toBe(100);
+    });
+
     it("should generate complete cleanup report", () => {
       const stars = [
         {
