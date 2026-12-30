@@ -1,5 +1,5 @@
 import type { RepoMetadata, StarredRepo } from "@/types";
-import { useState, useEffect } from "react";
+import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
@@ -15,7 +15,7 @@ import {
   ArrowLeft,
   Sparkles,
 } from "lucide-react";
-import { useStarsStore } from "../store";
+import { useAuthStore, useStarsStore } from "../store";
 import {
   type CleanupReport,
   generateCleanupSuggestions,
@@ -33,31 +33,35 @@ interface CleanupSelection {
 }
 
 export default function CleanupPage() {
-  const navigate = useNavigate();
-  const { stars, metadata } = useStarsStore();
+  const { isAuthenticated, sessionEpoch } = useAuthStore();
+  if (!isAuthenticated) return null;
+  return <CleanupWorkspace key={sessionEpoch} sessionEpoch={sessionEpoch} />;
+}
 
-  const [analysis, setAnalysis] = useState<CleanupReport | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("abandoned"); // abandoned | similar | lowEngagement | archived
-  const [selectedRepos, setSelectedRepos] = useState(new Set<number>());
+function CleanupWorkspace({ sessionEpoch }: { sessionEpoch: number }) {
+  const navigate = useNavigate();
+  const { stars, metadata, loading } = useStarsStore();
+  const [activeTab, setActiveTab] = useState("abandoned");
+  const [selection, setSelection] = useState<{ scope: object; ids: Set<number> }>();
   const [archiving, setArchiving] = useState(false);
 
-  useEffect(() => {
-    if (stars.length > 0) {
-      analyzeStars();
+  const analysis = useMemo(() => {
+    try {
+      return generateCleanupSuggestions(stars, metadata);
+    } catch (error) {
+      console.error("分析失败:", error);
+      return null;
     }
   }, [stars, metadata]);
 
-  const analyzeStars = () => {
-    setLoading(true);
-    try {
-      const result = generateCleanupSuggestions(stars, metadata);
-      setAnalysis(result);
-    } catch (error) {
-      console.error("分析失败:", error);
-    } finally {
-      setLoading(false);
-    }
+  // Selection is valid only for the displayed tab and exact input snapshot.
+  const selectionScope = useMemo(() => ({ stars, metadata, activeTab }), [stars, metadata, activeTab]);
+  const selectedRepos = selection?.scope === selectionScope ? selection.ids : new Set<number>();
+  const setSelectedRepos = (ids: Set<number>) => setSelection({ scope: selectionScope, ids });
+  const selectionIsCurrent = () => {
+    const current = useStarsStore.getState();
+    return useAuthStore.getState().sessionEpoch === sessionEpoch &&
+      current.stars === stars && current.metadata === metadata;
   };
 
   const handleSelectRepo = (repoId: number) => {
@@ -84,12 +88,13 @@ export default function CleanupPage() {
   };
 
   const handleArchiveSelected = async () => {
-    if (selectedRepos.size === 0) return;
+    if (selectedRepos.size === 0 || !selectionIsCurrent()) return;
 
     if (!confirm(`确定要归档 ${selectedRepos.size} 个项目吗？归档后 30 天内可恢复。`)) {
       return;
     }
 
+    if (!selectionIsCurrent()) return;
     setArchiving(true);
     try {
       const archived = archiveRepos(Array.from(selectedRepos), {});
@@ -104,7 +109,7 @@ export default function CleanupPage() {
   };
 
   const handleRestoreSelected = async () => {
-    if (selectedRepos.size === 0) return;
+    if (selectedRepos.size === 0 || !selectionIsCurrent()) return;
 
     setArchiving(true);
     try {
@@ -123,12 +128,25 @@ export default function CleanupPage() {
     }
   };
 
-  if (loading) {
+  if (loading && !stars.length) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-center">
           <Sparkles className="w-12 h-12 text-primary-600 animate-spin mx-auto mb-4" />
           <p className="text-gray-600">正在分析你的 Stars...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!stars.length) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <p className="text-gray-600">暂无已加载的 Stars</p>
+          <button className="btn-secondary mt-4" onClick={() => navigate("/dashboard")}>
+            返回 Dashboard
+          </button>
         </div>
       </div>
     );
@@ -220,7 +238,7 @@ export default function CleanupPage() {
               <div className="text-2xl font-bold text-green-700">
                 {analysis.summary.cleanupPercentage}%
               </div>
-              <div className="text-sm text-green-600">可优化比例</div>
+              <div className="text-sm text-green-600" title="按项目去重的待审查候选占比，不代表应该取消 Star 的比例">待审查比例</div>
             </div>
           </div>
         </div>
@@ -236,7 +254,10 @@ export default function CleanupPage() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    if (tab.id !== activeTab) setSelection(undefined);
+                    setActiveTab(tab.id);
+                  }}
                   className={`
                     flex items-center gap-2 px-1 py-4 border-b-2 font-medium text-sm transition-colors
                     ${
