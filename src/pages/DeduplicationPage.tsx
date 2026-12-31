@@ -331,7 +331,7 @@ function DeduplicationWorkspace({ sessionEpoch }: { sessionEpoch: number }) {
                 <ul className="space-y-1 list-disc list-inside">
                   <li>绿色边框的项目是我们推荐保留的最佳选择</li>
                   <li>可以选择其他相似项目进行归档</li>
-                  <li>归档的项目 30 天内可以在"智能清理"页面恢复</li>
+                  <li>归档的项目可以随时在"智能清理"页面恢复，不会自动取消 Star</li>
                   <li>建议先查看项目详情，确认后再批量归档</li>
                 </ul>
               </div>

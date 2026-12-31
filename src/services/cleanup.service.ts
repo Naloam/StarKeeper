@@ -389,7 +389,7 @@ export function generateCleanupSuggestions<T extends CleanupRepo>(
 }
 
 /**
- * 归档项目（软删除，30天内可恢复）
+ * 归档项目（仅标记元数据，不取消 Star；可恢复）
  * @param {Array} repoIds - 要归档的仓库ID列表
  * @param {Object} metadata - 当前元数据
  * @returns {Object} 更新后的元数据
@@ -408,7 +408,7 @@ export function archiveRepos(
 
     updatedMetadata[repoId].archived = {
       archivedAt: now,
-      expiresAt: now + 30 * 24 * 60 * 60 * 1000, // 30天后过期
+      expiresAt: now + 30 * 24 * 60 * 60 * 1000, // 保留旧版元数据字段，不触发删除
       canRestore: true,
     };
   });
@@ -441,29 +441,25 @@ export function restoreArchivedRepos(
  * 获取归档的项目列表
  * @param {Array} stars - Star 项目列表
  * @param {Object} metadata - 项目元数据
- * @returns {Array} 归档项目列表（包含剩余天数）
+ * @returns {Array} 归档项目列表（兼容旧版布尔标记；无自动删除）
  */
 export function getArchivedRepos<T extends Pick<StarredRepo, "id">>(
   stars: readonly T[],
   metadata: Record<string, RepoMetadata>,
 ) {
-  const now = Date.now();
-
   return stars
     .flatMap((star) => {
-      const archived = metadata[star.id]?.archived;
-      if (typeof archived !== "object") return [];
-      const daysRemaining = Math.ceil((archived.expiresAt - now) / (1000 * 60 * 60 * 24));
-
-      return [
-        {
-          ...star,
-          archivedAt: archived.archivedAt,
-          expiresAt: archived.expiresAt,
-          daysRemaining: Math.max(0, daysRemaining),
-          canRestore: archived.canRestore && daysRemaining > 0,
-        },
-      ];
+      const meta = metadata[star.id];
+      const archived = meta?.archived;
+      // Restoring clears only the local archive marker. Even old expired
+      // records remain recoverable; no scheduled unstar operation exists.
+      if (archived !== true && (!archived || typeof archived !== "object")) return [];
+      const storedDate = typeof archived === "object" ? archived.archivedAt : undefined;
+      const legacyDate = typeof meta?.archivedAt === "string" ? Date.parse(meta.archivedAt) : undefined;
+      const archivedAt = [storedDate, legacyDate].find(
+        (value): value is number => typeof value === "number" && Number.isFinite(new Date(value).getTime()),
+      );
+      return [{ ...star, archivedAt, canRestore: true }];
     })
-    .sort((a, b) => a.daysRemaining - b.daysRemaining);
+    .sort((a, b) => (a.archivedAt ?? Infinity) - (b.archivedAt ?? Infinity));
 }

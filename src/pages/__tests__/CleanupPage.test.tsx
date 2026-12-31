@@ -38,6 +38,30 @@ afterEach(() => {
 });
 
 describe("cleanup page selection scope", () => {
+  it("shows legacy archived stars and restores them without implying permanent deletion", async () => {
+    useStarsStore.getState().setMetadata({ 2: { archived: true } });
+    open();
+    fireEvent.click(screen.getByRole("button", { name: /已归档/ }));
+    expect(screen.getByText("fixture/stored")).toBeTruthy();
+    expect(screen.getByText("归档时间未知")).toBeTruthy();
+    expect(screen.queryByText(/30.*永久删除/)).toBeNull();
+    fireEvent.click(screen.getAllByRole("checkbox")[0]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "恢复选中项" })));
+    expect(update).toHaveBeenCalledExactlyOnceWith([{ kind: "repos", changes: {
+      2: { archived: null, archivedAt: null, archivedReason: null },
+    } }]);
+  });
+
+  it("does not suggest archiving a locally archived repository again", () => {
+    useStarsStore.getState().setMetadata({ 1: { archived: true }, 2: { archived: null as never } });
+    open();
+    expect(screen.queryByText("fixture/abandoned")).toBeNull();
+    expect(screen.queryByText("分析失败，请刷新重试")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /已归档/ }));
+    expect(screen.getByText("fixture/abandoned")).toBeTruthy();
+    expect(screen.queryByText("fixture/stored")).toBeNull();
+  });
+
   it("shows an actionable empty state instead of spinning indefinitely", () => {
     useStarsStore.getState().setStars([]);
     open();

@@ -116,7 +116,7 @@ describe("cleanup.service", () => {
   });
 
   describe("getArchivedRepos", () => {
-    it("should list archived repos with remaining days", () => {
+    it("should list archived repos with the recorded archive date", () => {
       const stars = [{ id: 1, name: "old-project" }];
       const metadata = {
         1: {
@@ -130,7 +130,29 @@ describe("cleanup.service", () => {
       const result = getArchivedRepos(stars, metadata);
       expect(result).toHaveLength(1);
       expect(result[0].name).toBe("old-project");
+      expect(result[0].archivedAt).toBe(metadata[1].archived.archivedAt);
       expect(result[0].canRestore).toBe(true);
+    });
+
+    it("includes and allows restoring legacy boolean and expired archives", () => {
+      const result = getArchivedRepos([{ id: 1 }, { id: 2 }], {
+        1: { archived: true, archivedAt: "2024-01-01T00:00:00Z" },
+        2: { archived: { archivedAt: 1, expiresAt: 2, canRestore: false } },
+      });
+      expect(result.map(repo => repo.id).sort()).toEqual([1, 2]);
+      expect(result.every(repo => repo.canRestore)).toBe(true);
+      expect(result.find(repo => repo.id === 1)?.archivedAt).toBe(Date.parse("2024-01-01T00:00:00Z"));
+    });
+
+    it("handles null archive metadata and unknown dates safely", () => {
+      const result = getArchivedRepos([{ id: 1 }, { id: 2 }, { id: 3 }], {
+        1: { archived: null as never },
+        2: { archived: true },
+        3: { archived: false },
+      });
+      expect(result).toHaveLength(1);
+      expect(result[0]).toMatchObject({ id: 2, canRestore: true });
+      expect(result[0].archivedAt).toBeUndefined();
     });
 
     it("should exclude non-archived repos", () => {

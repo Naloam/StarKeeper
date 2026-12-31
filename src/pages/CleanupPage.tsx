@@ -47,7 +47,7 @@ function CleanupWorkspace({ sessionEpoch }: { sessionEpoch: number }) {
 
   const analysis = useMemo(() => {
     try {
-      return generateCleanupSuggestions(stars, metadata);
+      return generateCleanupSuggestions(stars.filter((repo) => !metadata[repo.id]?.archived), metadata);
     } catch (error) {
       console.error("分析失败:", error);
       return null;
@@ -90,7 +90,7 @@ function CleanupWorkspace({ sessionEpoch }: { sessionEpoch: number }) {
   const handleArchiveSelected = async () => {
     if (selectedRepos.size === 0 || !selectionIsCurrent()) return;
 
-    if (!confirm(`确定要归档 ${selectedRepos.size} 个项目吗？归档后 30 天内可恢复。`)) {
+    if (!confirm(`确定要归档 ${selectedRepos.size} 个项目吗？归档不会取消 Star，可随时恢复。`)) {
       return;
     }
 
@@ -238,7 +238,7 @@ function CleanupWorkspace({ sessionEpoch }: { sessionEpoch: number }) {
               <div className="text-2xl font-bold text-green-700">
                 {analysis.summary.cleanupPercentage}%
               </div>
-              <div className="text-sm text-green-600" title="按项目去重的待审查候选占比，不代表应该取消 Star 的比例">待审查比例</div>
+              <div className="text-sm text-green-600" title="按项目去重的待审查候选占比，仅统计未归档项目，不代表应该取消 Star 的比例">待审查比例</div>
             </div>
           </div>
         </div>
@@ -730,7 +730,7 @@ function ArchivedReposView({
       <div className="bg-white rounded-lg border border-gray-200 p-12 text-center">
         <Archive className="w-16 h-16 text-gray-400 mx-auto mb-4" />
         <h3 className="text-xl font-semibold text-gray-900 mb-2">暂无归档项目</h3>
-        <p className="text-gray-600">归档的项目将在这里显示，30天后自动永久删除</p>
+        <p className="text-gray-600">归档的项目将在这里显示，可随时恢复</p>
       </div>
     );
   }
@@ -755,7 +755,7 @@ function ArchivedReposView({
           <div className="text-sm text-yellow-900">
             <div className="font-medium">归档说明</div>
             <div className="mt-1 text-yellow-700">
-              归档的项目将在 30 天后永久删除，期间您可以随时恢复
+              归档仅标记项目，不会自动取消 Star；可以随时恢复
             </div>
           </div>
         </div>
@@ -798,15 +798,9 @@ function ArchivedReposView({
                     </h3>
                     <p className="text-sm text-gray-600 mt-1">{repo.description || "无描述"}</p>
                   </div>
-                  {repo.canRestore ? (
-                    <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm font-medium">
-                      {repo.daysRemaining} 天后删除
-                    </span>
-                  ) : (
-                    <span className="px-3 py-1 bg-red-100 text-red-700 rounded-full text-sm font-medium">
-                      即将删除
-                    </span>
-                  )}
+                  <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm font-medium">
+                    可恢复
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-4 text-sm text-gray-500">
@@ -814,7 +808,7 @@ function ArchivedReposView({
                   {repo.language && (
                     <span className="px-2 py-0.5 bg-gray-100 rounded">{repo.language}</span>
                   )}
-                  <span>归档于 {new Date(repo.archivedAt).toLocaleDateString("zh-CN")}</span>
+                  <span>{repo.archivedAt === undefined ? "归档时间未知" : `归档于 ${new Date(repo.archivedAt).toLocaleDateString("zh-CN")}`}</span>
                 </div>
               </div>
             </div>
