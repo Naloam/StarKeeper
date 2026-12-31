@@ -512,7 +512,7 @@ function SimilarReposView({
       <h2 className="text-lg font-semibold text-gray-900">发现 {groups.length} 组相似项目</h2>
 
       {groups.map((group) => {
-        const duplicates = group.repos.slice(1); // 除了推荐的，其他都是重复的
+        const duplicates = group.repos.filter((repo) => repo.id !== group.recommended.id); // 待人工核对的相似候选
         const allSelected = duplicates.every((r) => selectedRepos.has(r.id));
 
         return (
@@ -521,7 +521,7 @@ function SimilarReposView({
               <div>
                 <h3 className="font-semibold text-gray-900 flex items-center gap-2">
                   <Copy className="w-5 h-5 text-yellow-600" />
-                  相似度 {group.avgSimilarity}% - {group.repos.length} 个项目
+                  与推荐仓库平均相似度 {group.avgSimilarity}% - {group.repos.length} 个项目
                 </h3>
                 <p className="text-sm text-gray-600 mt-1">{group.reason}</p>
               </div>
@@ -529,13 +529,13 @@ function SimilarReposView({
                 onClick={() => onSelectAll(duplicates)}
                 className="text-sm text-primary-600 hover:text-primary-700 font-medium"
               >
-                {allSelected ? "取消选择重复项" : "选择所有重复项"}
+                {allSelected ? "取消选择候选项" : "选择所有候选项"}
               </button>
             </div>
 
             <div className="space-y-3">
-              {group.repos.map((repo, index) => {
-                const isRecommended = index === 0;
+              {group.repos.map((repo) => {
+                const isRecommended = repo.id === group.recommended.id;
                 const isSelected = selectedRepos.has(repo.id);
                 const healthScore = metadata[repo.id]?.healthScore;
 

@@ -163,6 +163,37 @@ describe("cleanup.service", () => {
     });
   });
 
+  describe("detectSimilarRepos", () => {
+    const repo = (id: number, name: string, stargazersCount = 10) => ({
+      id, name, stargazersCount, updatedAt: "2026-12-01", language: "TS",
+      description: "structured rendering engine",
+    });
+
+    it("does not inflate identical names without supporting metadata into cleanup candidates", () => {
+      const stars = [1, 2].map(id => ({ id, name: "utils", updatedAt: "2026-12-01" }));
+      expect(detectSimilarRepos(stars, {})).toHaveLength(0);
+    });
+
+    it("reports similarity relative to the actual recommended repository", () => {
+      const stars = [repo(1, "abcde"), repo(2, "abcdf", 3000)];
+      const [group] = detectSimilarRepos(stars, {});
+      expect(group.recommended.id).toBe(2);
+      expect(group.repos[1].similarityScore).toBe(82);
+      expect(group.avgSimilarity).toBe(82);
+    });
+
+    it("does not label another anchor's neighbor as a match to the recommended repo", () => {
+      const stars = [repo(1, "abcde"), repo(2, "abcdf", 3000), repo(3, "xbcde")];
+      for (const order of [stars, [...stars].reverse()]) {
+        const groups = detectSimilarRepos(order, {}, 80);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].recommended.id).toBe(2);
+        expect(groups[0].repos.map(r => r.id)).toEqual([2, 1]);
+        expect(groups[0].avgSimilarity).toBe(82);
+      }
+    });
+  });
+
   describe("generateCleanupSuggestions", () => {
     it("reports zero candidates and zero percentage on an empty collection", () => {
       const report = generateCleanupSuggestions([], {});
