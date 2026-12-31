@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useMemo } from "react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -12,7 +12,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { useStarsStore } from "../store";
+import { useAuthStore, useStarsStore } from "../store";
 import type { StarredRepo, RepoMetadata } from "../types";
 import { generateDeduplicationReport } from "../services/similarity.service";
 import { updateSessionMetadata } from "../services/session-metadata.service";
@@ -24,34 +24,43 @@ type DeduplicationReport = ReturnType<typeof generateDeduplicationReport<Starred
 type DeduplicationGroup = DeduplicationReport["groups"][number];
 
 export default function DeduplicationPage() {
-  const navigate = useNavigate();
-  const { stars, metadata } = useStarsStore();
+  const { isAuthenticated, sessionEpoch } = useAuthStore();
+  if (!isAuthenticated) return null;
+  return <DeduplicationWorkspace key={sessionEpoch} sessionEpoch={sessionEpoch} />;
+}
 
-  const [report, setReport] = useState<DeduplicationReport | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [threshold, setThreshold] = useState(0.6); // 相似度阈值
-  const [selectedRepos, setSelectedRepos] = useState<Set<number>>(new Set());
+function DeduplicationWorkspace({ sessionEpoch }: { sessionEpoch: number }) {
+  const navigate = useNavigate();
+  const { stars, metadata, loading } = useStarsStore();
+  const [threshold, setThreshold] = useState(0.6);
+  const [selection, setSelection] = useState<{ scope: object; ids: Set<number> }>();
   const [removing, setRemoving] = useState(false);
 
-  useEffect(() => {
-    if (stars.length > 0) {
-      analyzeDeduplication();
-    }
-  }, [stars, threshold]);
-
-  const analyzeDeduplication = () => {
-    setLoading(true);
+  const report = useMemo(() => {
     try {
-      const deduplicationReport = generateDeduplicationReport(stars, threshold);
-      setReport(deduplicationReport);
+      const active = stars.filter((repo) => !metadata[repo.id]?.archived);
+      return generateDeduplicationReport(active, threshold);
     } catch (error) {
       console.error("分析失败:", error);
-    } finally {
-      setLoading(false);
+      return null;
     }
+  }, [stars, metadata, threshold]);
+
+  // Never carry chosen IDs into a different report or login session.
+  const scope = useMemo(() => ({ stars, metadata, threshold }), [stars, metadata, threshold]);
+  const selectedRepos = selection?.scope === scope ? selection.ids : new Set<number>();
+  const setSelectedRepos = (ids: Set<number>) => setSelection({ scope, ids });
+  const selectionIsCurrent = () => {
+    const current = useStarsStore.getState();
+    return (
+      useAuthStore.getState().sessionEpoch === sessionEpoch &&
+      current.stars === stars &&
+      current.metadata === metadata
+    );
   };
 
   const handleSelectRepo = (repoId: number) => {
+    if (removing) return;
     const newSelected = new Set(selectedRepos);
     if (newSelected.has(repoId)) {
       newSelected.delete(repoId);
@@ -62,30 +71,28 @@ export default function DeduplicationPage() {
   };
 
   const handleSelectAllInGroup = (group: DeduplicationGroup) => {
+    if (removing) return;
     const newSelected = new Set(selectedRepos);
-    const recommendedId = group.recommendation.repoId;
-
-    // 选择组内除了推荐项之外的所有项目
-    group.repos.forEach((repo) => {
-      if (repo.id !== recommendedId) {
-        if (newSelected.has(repo.id)) {
-          newSelected.delete(repo.id);
-        } else {
-          newSelected.add(repo.id);
-        }
-      }
-    });
+    const ids = group.repos
+      .filter((repo) => repo.id !== group.recommendation.repoId)
+      .map((repo) => repo.id);
+    const allSelected = ids.every((id) => selectedRepos.has(id));
+    for (const id of ids) {
+      if (allSelected) newSelected.delete(id);
+      else newSelected.add(id);
+    }
 
     setSelectedRepos(newSelected);
   };
 
   const handleRemoveSelected = async () => {
-    if (selectedRepos.size === 0) return;
+    if (removing || selectedRepos.size === 0 || !selectionIsCurrent()) return;
 
     if (!confirm(`确定要归档 ${selectedRepos.size} 个重复项目吗？`)) {
       return;
     }
 
+    if (!selectionIsCurrent()) return;
     setRemoving(true);
     try {
       const archived = archiveRepos(Array.from(selectedRepos), {});
@@ -97,13 +104,13 @@ export default function DeduplicationPage() {
       );
       await updateSessionMetadata([{ kind: "repos", changes }]);
 
-      // 清除选择
+      if (useAuthStore.getState().sessionEpoch !== sessionEpoch) return;
       setSelectedRepos(new Set());
-
-      // 重新分析
       toast.success(`成功归档 ${selectedRepos.size} 个项目！`);
     } catch {
-      toast.error("归档失败，请重试");
+      if (useAuthStore.getState().sessionEpoch === sessionEpoch) {
+        toast.error("归档失败，请重试");
+      }
     } finally {
       setRemoving(false);
     }
@@ -113,7 +120,7 @@ export default function DeduplicationPage() {
     setThreshold(parseFloat(e.target.value));
   };
 
-  if (loading) {
+  if (loading && !stars.length) {
     return (
       <MainLayout>
         <div className="flex items-center justify-center h-64">
@@ -126,11 +133,24 @@ export default function DeduplicationPage() {
     );
   }
 
+  if (!stars.length) {
+    return (
+      <MainLayout>
+        <div className="flex flex-col items-center justify-center h-64 gap-4">
+          <p className="text-gray-600">暂无已加载的 Stars</p>
+          <button className="btn-secondary" onClick={() => navigate("/dashboard")}>
+            返回 Dashboard
+          </button>
+        </div>
+      </MainLayout>
+    );
+  }
+
   if (!report) {
     return (
       <MainLayout>
         <div className="flex items-center justify-center h-64">
-          <p className="text-gray-600">暂无分析数据</p>
+          <p className="text-gray-600">分析失败，请刷新重试</p>
         </div>
       </MainLayout>
     );
@@ -164,6 +184,7 @@ export default function DeduplicationPage() {
               <span className="text-sm text-gray-600">已选择 {selectedRepos.size} 个项目</span>
               <button
                 onClick={() => setSelectedRepos(new Set())}
+                disabled={removing}
                 className="px-4 py-2 text-sm text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
               >
                 清除选择
@@ -236,6 +257,7 @@ export default function DeduplicationPage() {
                 max="0.9"
                 step="0.05"
                 value={threshold}
+                disabled={removing}
                 onChange={handleThresholdChange}
                 className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
               />
@@ -251,8 +273,10 @@ export default function DeduplicationPage() {
         {report.duplicateGroups === 0 ? (
           <div className="bg-surface-card rounded-lg border border-border p-12 text-center">
             <CheckCircle className="w-16 h-16 text-green-500 mx-auto mb-4" />
-            <h3 className="text-xl font-semibold text-gray-900 mb-2">太棒了！没有发现重复项目</h3>
-            <p className="text-gray-600 mb-6">你的 Stars 列表很干净，没有明显的重复或相似项目</p>
+            <h3 className="text-xl font-semibold text-gray-900 mb-2">
+              未发现符合当前阈值的相似项目
+            </h3>
+            <p className="text-gray-600 mb-6">仅分析尚未归档的已加载 Stars，可调整阈值重新查看</p>
             <button
               onClick={() => navigate("/dashboard")}
               className="px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors"
@@ -278,6 +302,7 @@ export default function DeduplicationPage() {
                 <div className="absolute -top-3 right-4 z-10">
                   <button
                     onClick={() => handleSelectAllInGroup(group)}
+                    disabled={removing}
                     className="px-3 py-1 text-xs bg-surface-card border border-border hover:bg-surface-darker rounded-full shadow-sm transition-colors"
                   >
                     快速选择非推荐项
@@ -289,6 +314,7 @@ export default function DeduplicationPage() {
                   onSelectRepo={handleSelectRepo}
                   selectedRepos={selectedRepos}
                   metadata={metadata}
+                  selectionDisabled={removing}
                 />
               </div>
             ))}
