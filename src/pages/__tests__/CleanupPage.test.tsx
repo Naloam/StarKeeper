@@ -62,6 +62,20 @@ describe("cleanup page selection scope", () => {
     expect(screen.queryByText("fixture/stored")).toBeNull();
   });
 
+  it("shows actual similarity for a candidate when the highest-ranked repo is not first", () => {
+    useStarsStore.getState().setMetadata({});
+    useStarsStore.getState().setStars([
+      { ...repository(1, "same-tool"), language: "TS", stargazersCount: 10 },
+      { ...repository(2, "same-tool"), language: "TS", stargazersCount: 3000, fullName: "other/same-tool" },
+    ]);
+    open();
+    fireEvent.click(screen.getByRole("button", { name: /相似项目/ }));
+    expect(screen.getByText("与推荐仓库平均相似度 60% - 2 个项目")).toBeTruthy();
+    expect(screen.getByText("相似度 60%")).toBeTruthy();
+    expect(screen.getByText("other/same-tool")).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("shows an actionable empty state instead of spinning indefinitely", () => {
     useStarsStore.getState().setStars([]);
     open();
