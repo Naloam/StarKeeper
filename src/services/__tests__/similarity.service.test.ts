@@ -66,6 +66,31 @@ describe("similarity.service", () => {
       updatedAt: "2024-02-01",
     };
 
+    it.each([
+      [{ name: "aaa" }, { name: "bbb" }],
+      [{ name: "aaa", language: "" }, { name: "bbb", language: "" }],
+      [{ name: "aaa", language: " " }, { name: "bbb", language: " " }],
+      [
+        { name: "aaa", description: null, language: null, topics: [] },
+        { name: "bbb", description: null, language: null, topics: [] },
+      ],
+      [
+        { name: "aaa", description: "the and", language: null, topics: [] },
+        { name: "bbb", description: "a to", language: null, topics: [] },
+      ],
+    ])("does not count absent comparison evidence as a match", (left, right) => {
+      const result = calculateRepoSimilarity(left, right);
+      expect(result.details).toEqual({ name: 0, description: 0, language: 0, topics: 0 });
+      expect(result.score).toBe(0);
+    });
+
+    it("keeps the existing weights for actual matching evidence", () => {
+      const left = { name: "tool", description: "image parser", language: "Rust", topics: ["image"] };
+      const right = { ...left };
+      expect(calculateRepoSimilarity(left, right).score).toBeCloseTo(1);
+      expect(calculateRepoSimilarity(left, { ...right, description: null, topics: [] }).score).toBeCloseTo(0.6);
+    });
+
     it("should return high similarity for similar repos", () => {
       const result = calculateRepoSimilarity(repo1, repo2);
       expect(result.score).toBeGreaterThan(0.3);
@@ -114,6 +139,17 @@ describe("similarity.service", () => {
       ];
       const groups = detectSimilarRepos(repos, 0.3);
       expect(groups.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it("does not recommend unrelated sparse repositories at the default threshold", () => {
+      const make = (id: number, name: string) => ({
+        id, name, description: null, language: null, topics: [],
+        updatedAt: "2024-01-01", stargazersCount: 0, forksCount: 0,
+      });
+      const report = generateDeduplicationReport([make(1, "aaa"), make(2, "bbb")]);
+      expect(report.totalDuplicates).toBe(0);
+      expect(report.groups).toEqual([]);
+      expect(report.potentialSavings).toBe(0);
     });
 
     it("should return empty for no similar repos", () => {

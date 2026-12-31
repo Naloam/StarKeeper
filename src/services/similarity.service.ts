@@ -125,7 +125,7 @@ function extractKeywords(text: string) {
  * @returns {number} 0-1
  */
 function jaccardSimilarity(set1: ReadonlySet<string>, set2: ReadonlySet<string>) {
-  if (set1.size === 0 && set2.size === 0) return 1;
+  // 缺失的描述或话题不构成匹配证据，即使两边都为空。
   if (set1.size === 0 || set2.size === 0) return 0;
 
   const intersection = new Set([...set1].filter((x) => set2.has(x)));
@@ -153,7 +153,8 @@ export function calculateRepoSimilarity(
   const descriptionSimilarity = jaccardSimilarity(keywords1, keywords2);
 
   // 3. 语言匹配 (权重: 20%)
-  const languageSimilarity = repo1.language === repo2.language ? 1 : 0;
+  const languageSimilarity =
+    repo1.language?.trim() && repo1.language === repo2.language ? 1 : 0;
 
   // 4. Topics 标签重合度 (权重: 10%)
   const topics1 = new Set(repo1.topics || []);

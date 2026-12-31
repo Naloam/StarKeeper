@@ -54,6 +54,16 @@ afterEach(() => {
 });
 
 describe("deduplication report and archive selection", () => {
+  it("does not present archive candidates for unrelated repositories with missing metadata", () => {
+    useStarsStore.getState().setStars([
+      { ...repo(1), name: "aaa", description: null, language: null, topics: [] },
+      { ...repo(2), name: "bbb", description: null, language: null, topics: [] },
+    ]);
+    open();
+    expect(screen.getByText("未发现符合当前阈值的相似项目")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "选择移除" })).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+  });
   it("shows a real empty state instead of spinning", () => {
     useStarsStore.getState().setStars([]);
     open();
