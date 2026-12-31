@@ -18,11 +18,13 @@ export default function SimilarReposCard({
   onSelectRepo,
   selectedRepos,
   metadata,
+  selectionDisabled = false,
 }: {
   group: Group;
   onSelectRepo: (repoId: number) => void;
   selectedRepos: Set<number>;
   metadata: Record<string, RepoMetadata>;
+  selectionDisabled?: boolean;
 }) {
   const { repos, averageSimilarity, recommendation } = group;
 
@@ -143,6 +145,7 @@ export default function SimilarReposCard({
                   {!isRecommended && (
                     <button
                       onClick={() => onSelectRepo(repo.id)}
+                      disabled={selectionDisabled}
                       className={`px-3 py-1.5 text-sm rounded-lg transition-colors ${
                         isSelected
                           ? "bg-danger text-white hover:bg-danger-text"
