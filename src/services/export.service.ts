@@ -19,12 +19,16 @@ function escapeMarkdownCell(value: unknown) {
 }
 
 /**
- * CSV 单元格：含逗号/引号/换行时加引号并对引号翻倍（RFC 4180）。
- * 标签是用户自由文本，可能包含任意字符。
+ * CSV text cells need both spreadsheet protection and RFC 4180 escaping.
+ * Quoting alone does not stop formula interpretation. Prefix potentially
+ * formula-like text with an apostrophe before escaping; JSON stays lossless.
  */
-function csvCell(value: unknown) {
-  const s = String(value ?? "");
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+function csvCell(value: unknown, alwaysQuote = false) {
+  const raw = String(value ?? "");
+  const protect = /^[\s\p{Cf}\p{Cc}]*[=+@＝＋＠－-]/u.test(raw) ||
+    /^[\s\p{Cf}]*[\t\r\n]/u.test(raw);
+  const s = protect ? `'${raw}` : raw;
+  return alwaysQuote || protect || /[";,\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 function renderMarkdownRepo(star: ExportRepo, metadata: Metadata) {
@@ -139,25 +143,25 @@ export function exportToCSV(stars: readonly ExportRepo[], metadata: Metadata) {
 
   stars.forEach((star) => {
     const repoMeta = metadata[star.id] || {};
-    const tags = (repoMeta.tags || []).join("; ").replace(/"/g, '""');
-    const notes = (repoMeta.notes || "").replace(/"/g, '""').replace(/\n/g, " ");
-    const aiSummary = (
-      typeof repoMeta.aiSummary === "object" ? repoMeta.aiSummary?.summary || "" : ""
-    ).replace(/"/g, '""');
-    const description = (star.description || "").replace(/"/g, '""');
+    const tags = (repoMeta.tags || []).join("; ");
+    const notes = (repoMeta.notes || "").replace(/\n/g, " ");
+    const aiSummary =
+      typeof repoMeta.aiSummary === "object" ? repoMeta.aiSummary?.summary || "" : "";
 
-    csv += `"${star.name}",`;
-    csv += `"${star.fullName}",`;
-    csv += `"${star.owner.login}",`;
-    csv += `"${description}",`;
-    csv += `"${star.htmlUrl}",`;
-    csv += `"${star.language || ""}",`;
-    csv += `${star.stargazersCount},`;
-    csv += `${star.forksCount},`;
-    csv += `"${new Date(star.updatedAt).toISOString()}",`;
-    csv += `"${tags}",`;
-    csv += `"${notes}",`;
-    csv += `"${aiSummary}"\n`;
+    csv += [
+      csvCell(star.name, true),
+      csvCell(star.fullName, true),
+      csvCell(star.owner.login, true),
+      csvCell(star.description, true),
+      csvCell(star.htmlUrl, true),
+      csvCell(star.language, true),
+      star.stargazersCount,
+      star.forksCount,
+      csvCell(new Date(star.updatedAt).toISOString(), true),
+      csvCell(tags, true),
+      csvCell(notes, true),
+      csvCell(aiSummary, true),
+    ].join(",") + "\n";
   });
 
   return csv;

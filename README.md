@@ -12,6 +12,8 @@ StarKeeper 管理 GitHub Stars，也能发现开源项目、解释推荐理由�
 - **AI**：可选的 DeepSeek 摘要和项目深入分析，以及 SiliconFlow 语义索引。Discover 和基础项目匹配可直接使用。
 - **同步和分享**：Gist 保存标签、笔记和收藏夹。分享使用独立的快照链接。已缓存的公开 Stars 与发现结果支持离线浏览。
 
+CSV 导出会对可能被常见电子表格软件识别为公式的文本加前置单引号（例如以等号开头的描述或标签）。需要保留原始字段值时，请选择 JSON 导出。
+
 ## Windows 和 macOS 本地运行
 
 使用 Node.js 22.13+ 或 24 LTS。以下命令可在 macOS 终端和 Windows PowerShell 执行。

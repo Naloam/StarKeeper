@@ -146,6 +146,41 @@ describe("export.service", () => {
     });
   });
 
+  describe("spreadsheet-safe CSV text", () => {
+    it.each(["=1+1", "+1+1", "-1+1", "@SUM(1,2)", "  =1+1", "\u00a0＝1+1", "\ufeff＋1", "\u200b＠SUM(1,2)", "\u0007=1+1", "\tplain", "\rplain"])(
+      "protects formula-like text in both CSV exports: %j",
+      (value) => {
+        const repo = { ...mockStars[0], description: value, language: value };
+        const metadata = { 1: { tags: [value], notes: value, aiSummary: { summary: value } } };
+        const protectedCell = `"'${value.replace(/"/g, '""')}"`;
+        const csv = exportToCSV([repo], metadata);
+        expect(csv.split(protectedCell)).toHaveLength(6);
+        expect(csv).toContain(",200000,40000,");
+        const stats = exportStatsCSV({
+          languages: [{ language: value, count: 2, percentage: 50 }],
+          tags: [{ tag: value, count: 3, percentage: 75 }],
+        });
+        expect(stats).toContain(`语言分布,${protectedCell},2,50%`);
+        expect(stats).toContain(`标签统计,${protectedCell},3,75%`);
+        const json = JSON.parse(exportToJSON([repo], metadata)).repositories[0];
+        expect(json.description).toBe(value);
+        expect(json.language).toBe(value);
+        expect(json.metadata).toMatchObject({ tags: [value], notes: value, aiSummary: { summary: value } });
+      },
+    );
+
+    it("escapes every text field without changing ordinary CSV cells", () => {
+      const repo = { ...mockStars[0], name: 'quote"name', description: "ordinary description" };
+      const csv = exportToCSV([repo], { 1: { tags: ["C++", "web-dev"], notes: "plain note" } });
+      expect(csv).toContain('"quote""name","facebook/react","facebook","ordinary description"');
+      expect(csv).toContain('"C++; web-dev","plain note",""');
+      expect(exportStatsCSV({ tags: [{ tag: "a;b", count: 1, percentage: 50 }] }))
+        .toContain('标签统计,"a;b",1,50%');
+      expect(exportStatsCSV({ tags: [{ tag: "C++", count: 1, percentage: 50 }] }))
+        .toContain("标签统计,C++,1,50%");
+    });
+  });
+
   describe("exportToJSON", () => {
     it("should generate valid JSON", () => {
       const json = exportToJSON(mockStars, mockMetadata);
