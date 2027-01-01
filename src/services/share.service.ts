@@ -56,6 +56,38 @@ export function isShareLink(id: string) {
   return SHARE_LINK.test(id);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isNullableText(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isSharedStar(value: unknown): value is SharedStar {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    value.id > 0 &&
+    typeof value.name === "string" &&
+    typeof value.fullName === "string" &&
+    isRecord(value.owner) &&
+    typeof value.owner.login === "string" &&
+    typeof value.owner.avatarUrl === "string" &&
+    isNullableText(value.description) &&
+    isNullableText(value.language) &&
+    isCount(value.stargazersCount) &&
+    isCount(value.forksCount) &&
+    typeof value.htmlUrl === "string" &&
+    typeof value.createdAt === "string" &&
+    typeof value.updatedAt === "string"
+  );
+}
+
 export async function getShareSnapshot(shareId: string): Promise<ShareSnapshot> {
   const match = SHARE_LINK.exec(shareId);
   if (!match) throw new Error("旧版分享链接已停用。请联系分享者生成新链接。");
@@ -70,11 +102,31 @@ export async function getShareSnapshot(shareId: string): Promise<ShareSnapshot> 
     },
   );
   if (!response.ok) throw new Error("分享未开启或已撤销");
-  const value = (await response.json()) as ShareSnapshot;
-  if (value?.version !== 1 || value.active !== true || !Array.isArray(value.stars)) {
+  let value: unknown;
+  try {
+    value = await response.json();
+  } catch {
+    throw new Error("分享数据格式无效，请联系分享者重新生成链接。");
+  }
+  if (!isRecord(value) || value.version !== 1 || value.active !== true) {
     throw new Error("分享未开启或已撤销");
   }
-  return value;
+  if (
+    typeof value.title !== "string" ||
+    typeof value.description !== "string" ||
+    !Array.isArray(value.stars) ||
+    !value.stars.every(isSharedStar) ||
+    new Set(value.stars.map((star) => star.id)).size !== value.stars.length
+  ) {
+    throw new Error("分享数据格式无效，请联系分享者重新生成链接。");
+  }
+  return {
+    version: 1,
+    active: true,
+    title: value.title,
+    description: value.description,
+    stars: value.stars,
+  };
 }
 
 export async function updateShareSnapshot(
