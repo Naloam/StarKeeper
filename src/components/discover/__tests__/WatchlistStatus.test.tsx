@@ -5,6 +5,7 @@ import {
   compareWatchSnapshots,
   forgetWatchRecord,
   readWatchRecord,
+  saveWatchRecord,
   type WatchSnapshot,
 } from "../../../services/watchlist.service";
 import WatchlistStatus from "../WatchlistStatus";
@@ -43,7 +44,7 @@ function WatchRow({ online, userId }: { online: boolean; userId: number }) {
       busy={result.busy}
       loading={result.activeId === repo.id}
       onRefresh={() => void result.refresh([repo])}
-      onMarkRead={() => result.markRead(repo.id)}
+      onMarkRead={(entry) => result.markRead(repo.id, entry)}
     />
   );
 }
@@ -149,6 +150,153 @@ describe("local Watchlist", () => {
       expect(a.getByText(/归档状态有未读变化/)).toBeTruthy();
       expect(a.getByRole("status").textContent).toContain("最新稳定版：v2 · 归档状态有未读变化 · 已归档");
       expect(readWatchRecord(42, 1)).toEqual(newer);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([0, -1])("does not acknowledge an unseen observation when wall clock is equal or earlier (%s)", async (delta) => {
+    renderWatchlist();
+    refresh();
+    await screen.findByText("已建立基线，本次不计为变化。");
+    api.getLatestRelease.mockResolvedValue({ data: releaseData(2) });
+    refresh();
+    await screen.findByText(/有未读 Release 更新/);
+    const visible = readWatchRecord(42, 1)!;
+    const remote = {
+      ...visible,
+      snapshot: {
+        ...visible.snapshot,
+        checkedAt: visible.snapshot.checkedAt + delta,
+        observedAt: (visible.snapshot.observedAt ?? visible.snapshot.checkedAt) + 1,
+        release: { id: 3, tag: "v3", publishedAt: "2026-11-03T00:00:00Z" },
+      },
+      newRelease: true,
+      archiveChanged: true,
+    };
+    saveWatchRecord(42, 1, remote);
+    fireEvent.click(screen.getByRole("button", { name: "将 dev/example 的关注变化标为已读" }));
+    expect(readWatchRecord(42, 1)).toEqual(remote);
+    expect(screen.getByRole("status").textContent).toContain("v3");
+    expect(screen.getByRole("status").textContent).toContain("归档状态有未读变化");
+    fireEvent.click(screen.getByRole("button", { name: "将 dev/example 的关注变化标为已读" }));
+    expect(readWatchRecord(42, 1)).toEqual({ ...remote, newRelease: false, archiveChanged: false });
+  });
+
+  it("does not overwrite an unseen same-time snapshot with different content", async () => {
+    renderWatchlist();
+    refresh();
+    await screen.findByText("已建立基线，本次不计为变化。");
+    api.getLatestRelease.mockResolvedValue({ data: releaseData(2) });
+    refresh();
+    await screen.findByText(/有未读 Release 更新/);
+    const visible = readWatchRecord(42, 1)!;
+    const remote = { ...visible, snapshot: { ...visible.snapshot, archived: true }, archiveChanged: true };
+    saveWatchRecord(42, 1, remote);
+    fireEvent.click(screen.getByRole("button", { name: "将 dev/example 的关注变化标为已读" }));
+    expect(readWatchRecord(42, 1)).toEqual(remote);
+    expect(screen.getByRole("status").textContent).toContain("已归档");
+  });
+
+  it("retains a newer cross-tab observation after a failed refresh", async () => {
+    renderWatchlist();
+    refresh();
+    await screen.findByText("已建立基线，本次不计为变化。");
+    const visible = readWatchRecord(42, 1)!;
+    let fail: (error: unknown) => void = () => {};
+    api.getLatestRelease.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+    refresh();
+    await waitFor(() => expect(api.getLatestRelease).toHaveBeenCalledTimes(2));
+    const remote = {
+      ...visible,
+      newRelease: true,
+      snapshot: {
+        ...visible.snapshot,
+        observedAt: (visible.snapshot.observedAt ?? visible.snapshot.checkedAt) + 1,
+        release: { id: 2, tag: "v2", publishedAt: "2026-11-02T00:00:00Z" },
+      },
+    };
+    saveWatchRecord(42, 1, remote);
+    await act(async () => fail({ status: 500 }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("v2");
+    expect(readWatchRecord(42, 1)).toEqual(remote);
+  });
+
+  it("protects a newer saved observation even when the visible one was local-only", async () => {
+    renderWatchlist();
+    refresh();
+    await screen.findByText("已建立基线，本次不计为变化。");
+    const older = readWatchRecord(42, 1)!;
+    const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    try {
+      api.getLatestRelease.mockResolvedValue({ data: releaseData(2) });
+      refresh();
+      await screen.findByText(/有未读 Release 更新/);
+      expect(screen.getByRole("status").textContent).toContain("v2");
+    } finally {
+      storage.mockRestore();
+    }
+    const remote = {
+      ...older,
+      newRelease: true,
+      snapshot: {
+        ...older.snapshot,
+        observedAt: (older.snapshot.observedAt ?? older.snapshot.checkedAt) + 100000,
+        release: { id: 3, tag: "v3", publishedAt: "2026-11-03T00:00:00Z" },
+      },
+    };
+    saveWatchRecord(42, 1, remote);
+    fireEvent.click(screen.getByRole("button", { name: "将 dev/example 的关注变化标为已读" }));
+    expect(readWatchRecord(42, 1)).toEqual(remote);
+    expect(screen.getByRole("status").textContent).toContain("v3");
+  });
+
+  it("acknowledges only the rendered local-storage snapshot even before the first refresh", () => {
+    const older = {
+      snapshot: { checkedAt: 10, archived: false, release: { id: 1, tag: "v1", publishedAt: "2026-11-01T00:00:00Z" } },
+      newRelease: true, archiveChanged: false,
+    };
+    saveWatchRecord(42, 1, older);
+    renderWatchlist();
+    expect(screen.getByRole("status").textContent).toContain("v1");
+    const remote = { ...older, snapshot: { ...older.snapshot, checkedAt: 11, archived: true }, archiveChanged: true };
+    saveWatchRecord(42, 1, remote);
+    fireEvent.click(screen.getByRole("button", { name: "将 dev/example 的关注变化标为已读" }));
+    expect(readWatchRecord(42, 1)).toEqual(remote);
+    expect(screen.getByRole("status").textContent).toContain("归档状态有未读变化");
+  });
+
+  it("keeps the persisted state when a concurrent observation has identical timing but different release metadata", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(10);
+    try {
+      render(
+        <>
+          <div aria-label="Tab A"><WatchRow online={true} userId={42} /></div>
+          <div aria-label="Tab B"><WatchRow online={true} userId={42} /></div>
+        </>,
+      );
+      const a = within(screen.getByLabelText("Tab A"));
+      const b = within(screen.getByLabelText("Tab B"));
+      const check = (tab: typeof a) =>
+        fireEvent.click(tab.getByRole("button", { name: "刷新 dev/example 的关注状态" }));
+      check(a);
+      await a.findByText("已建立基线，本次不计为变化。");
+      clock.mockReturnValue(20);
+      let finish: () => void = () => {};
+      api.getLatestRelease.mockReturnValueOnce(new Promise((resolve) => {
+        finish = () => resolve({ data: { ...releaseData(2), tag_name: "v2-old-tag" } });
+      }));
+      check(a);
+      await waitFor(() => expect(api.getLatestRelease).toHaveBeenCalledTimes(2));
+      api.getLatestRelease.mockResolvedValue({ data: releaseData(2) });
+      check(b);
+      await b.findByText(/有未读 Release 更新/);
+      const stored = readWatchRecord(42, 1);
+      await act(async () => finish());
+      expect(readWatchRecord(42, 1)).toEqual(stored);
+      expect(a.getByRole("status").textContent).not.toContain("v2-old-tag");
+      expect(a.queryByText(/有未读 Release 更新/)).toBeTruthy();
     } finally {
       clock.mockRestore();
     }

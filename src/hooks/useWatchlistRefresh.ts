@@ -8,6 +8,7 @@ import {
   saveWatchRecord,
   watchErrorMessage,
   type WatchRecord,
+  type WatchSnapshot,
 } from "../services/watchlist.service";
 
 export interface WatchlistEntry {
@@ -15,6 +16,38 @@ export interface WatchlistEntry {
   message?: string;
   failure?: string;
   localOnly?: boolean;
+}
+
+/** observedAt is the metadata observation time; checkedAt may be later or
+ * even move backward with the wall clock. Legacy records only have checkedAt. */
+function observation(snapshot: WatchSnapshot): number {
+  return snapshot.observedAt ?? snapshot.checkedAt;
+}
+
+function sameSnapshotContent(left: WatchSnapshot, right: WatchSnapshot): boolean {
+  return left.archived === right.archived &&
+    left.release?.id === right.release?.id &&
+    left.release?.tag === right.release?.tag &&
+    left.release?.publishedAt === right.release?.publishedAt;
+}
+
+function sameSnapshot(left: WatchSnapshot, right: WatchSnapshot): boolean {
+  return left.observedAt === right.observedAt &&
+    left.checkedAt === right.checkedAt && sameSnapshotContent(left, right);
+}
+
+/** A failed storage write may leave an acknowledged result only in memory.
+ * Keep it for the identical observation, but never prefer it to a newer or
+ * conflicting equal-time observation saved by another tab. */
+function latestEntry(cached: WatchlistEntry, stored?: WatchRecord): WatchlistEntry {
+  if (!stored) return cached;
+  if (!cached.record) return { record: stored };
+  const cachedTime = observation(cached.record.snapshot);
+  const storedTime = observation(stored.snapshot);
+  if (cachedTime > storedTime ||
+      (cachedTime === storedTime && cached.localOnly &&
+        sameSnapshot(cached.record.snapshot, stored.snapshot))) return cached;
+  return { record: stored };
 }
 
 interface BatchProgress {
@@ -69,19 +102,24 @@ export function useWatchlistRefresh({
     setEntries((current) => ({ ...current, [repoId]: { record, message, failure, localOnly } }));
   }
 
-  function markRead(repoId: number) {
+  function markRead(repoId: number, entry: WatchlistEntry) {
     if (!enabled || pending.current) return;
-    const entry = getEntry(repoId);
     const record = entry.record;
     if (!record || (!record.newRelease && !record.archiveChanged)) return;
 
-    const stored = entry.localOnly ? undefined : readWatchRecord(userId, repoId);
-    if (stored && stored.snapshot.checkedAt > record.snapshot.checkedAt) {
-      // Another tab checked this repo after the result shown here.
-      setEntries((current) => ({ ...current, [repoId]: { record: stored } }));
+    const latest = latestEntry(entry, readWatchRecord(userId, repoId));
+    const currentRecord = latest.record ?? record;
+    if (!sameSnapshot(currentRecord.snapshot, record.snapshot) ||
+        (currentRecord.newRelease && !record.newRelease) ||
+        (currentRecord.archiveChanged && !record.archiveChanged)) {
+      // Never clear a newer or conflicting observation (or an unread flag)
+      // which has not yet been shown to the person clicking Mark as read.
+      setEntries((current) => ({ ...current, [repoId]: {
+        ...latest, message: "关注状态已更新，请查看后再次标为已读。",
+      } }));
       return;
     }
-    persistEntry(repoId, { ...record, newRelease: false, archiveChanged: false });
+    persistEntry(repoId, { ...currentRecord, newRelease: false, archiveChanged: false });
   }
 
   async function refresh(
@@ -118,30 +156,32 @@ export function useWatchlistRefresh({
           break;
         }
         setActiveId(repo.id);
-        const { record: cached, localOnly } = getEntry(repo.id);
-        setEntries((current) => ({ ...current, [repo.id]: { record: cached, localOnly } }));
+        const cached = latestEntry(getEntry(repo.id), readWatchRecord(userId, repo.id));
+        setEntries((current) => ({ ...current, [repo.id]: {
+          record: cached.record, localOnly: cached.localOnly,
+        } }));
         try {
           const snapshot = await fetchWatchSnapshot(token, repo, signal);
           if (signal.aborted) {
             stopped = "cancelled";
             break;
           }
-          const stored = readWatchRecord(userId, repo.id);
-          const preferCache = localOnly && !!cached && (
-            !stored ||
-            (cached.snapshot.observedAt ?? cached.snapshot.checkedAt) >=
-              (stored.snapshot.observedAt ?? stored.snapshot.checkedAt)
-          );
-          const previous = preferCache ? cached : stored ?? cached;
+          const latest = latestEntry(cached, readWatchRecord(userId, repo.id));
+          const previous = latest.record;
           const previousObservation = previous?.snapshot.observedAt;
+          // If clocks give indistinguishable observation times but the snapshots
+          // differ, do not overwrite a persisted observation or invent a delta.
+          const conflictingTie = !!previous && previousObservation !== undefined &&
+            previousObservation === snapshot.observedAt &&
+            !sameSnapshotContent(previous.snapshot, snapshot);
           if (previous && previousObservation !== undefined && snapshot.observedAt !== undefined &&
-              previousObservation > snapshot.observedAt) {
+              (previousObservation > snapshot.observedAt || conflictingTie)) {
             setEntries((current) => ({
               ...current,
               [repo.id]: {
                 record: previous,
-                localOnly: preferCache,
-                message: "已保留较新的关注状态。",
+                localOnly: latest.localOnly,
+                message: conflictingTie ? "已保留同一时刻的关注状态，请稍后重试。" : "已保留较新的关注状态。",
               },
             }));
             successful++;
@@ -172,9 +212,13 @@ export function useWatchlistRefresh({
           }
           if (!navigator.onLine) stopped = "offline";
           else if (isWatchRateLimit(error)) stopped = "rate-limit";
+          const latest = latestEntry(cached, readWatchRecord(userId, repo.id));
           setEntries((current) => ({
             ...current,
-            [repo.id]: { record: cached, localOnly, failure: watchErrorMessage(error, navigator.onLine) },
+            [repo.id]: {
+              record: latest.record, localOnly: latest.localOnly,
+              failure: watchErrorMessage(error, navigator.onLine),
+            },
           }));
           if (stopped) break;
           failed++;

@@ -9,18 +9,19 @@ interface Props {
   busy: boolean;
   loading: boolean;
   onRefresh: () => void;
-  onMarkRead: () => void;
+  onMarkRead: (entry: WatchlistEntry) => void;
 }
 
 export default function WatchlistStatus({
   repo,
-  entry: { record, message, failure },
+  entry,
   online,
   busy,
   loading,
   onRefresh,
   onMarkRead,
 }: Props) {
+  const { record, message, failure } = entry;
   return (
     <div className="space-y-1 rounded-lg border border-border px-3 py-2 text-sm text-text-secondary">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -62,7 +63,7 @@ export default function WatchlistStatus({
           className="btn-secondary"
           aria-label={`将 ${repo.fullName} 的关注变化标为已读`}
           disabled={busy}
-          onClick={onMarkRead}
+          onClick={() => onMarkRead(entry)}
         >
           标为已读
         </button>
