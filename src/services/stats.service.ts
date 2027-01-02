@@ -23,10 +23,11 @@ interface GrowthPoint {
  */
 export function calculateBasicStats(stars: readonly StarredRepo[], metadata: Metadata) {
   const totalStars = stars.length;
+  const visibleMetadata = stars.map((star) => metadata[star.id] ?? {});
 
   // 统计标签数
   const allTags = new Set();
-  Object.values(metadata).forEach((meta) => {
+  visibleMetadata.forEach((meta) => {
     if (meta.tags && Array.isArray(meta.tags)) {
       meta.tags.forEach((tag) => allTags.add(tag));
     }
@@ -34,12 +35,12 @@ export function calculateBasicStats(stars: readonly StarredRepo[], metadata: Met
   const totalTags = allTags.size;
 
   // 统计有笔记的项目数
-  const withNotes = Object.values(metadata).filter(
+  const withNotes = visibleMetadata.filter(
     (meta) => meta.notes && typeof meta.notes === "string" && meta.notes.trim().length > 0,
   ).length;
 
   // 统计有 AI 摘要的项目数
-  const withAISummary = Object.values(metadata).filter((meta) => {
+  const withAISummary = visibleMetadata.filter((meta) => {
     if (!meta.aiSummary) return false;
     // 支持字符串格式
     if (typeof meta.aiSummary === "string") {
@@ -47,7 +48,7 @@ export function calculateBasicStats(stars: readonly StarredRepo[], metadata: Met
     }
     // 支持对象格式
     if (typeof meta.aiSummary === "object") {
-      return meta.aiSummary.summary && meta.aiSummary.summary.trim().length > 0;
+      return typeof meta.aiSummary.summary === "string" && meta.aiSummary.summary.trim().length > 0;
     }
     return false;
   }).length;
@@ -136,21 +137,26 @@ export function calculateLanguageStats(stars: readonly StarredRepo[]) {
 /**
  * 计算标签统计
  * @param {Object} metadata - 元数据
+ * @param {Array} stars - 可选：当前显示项目，包含无元数据的项目作为分母
  * @returns {Array} 标签统计数组
  */
-export function calculateTagStats(metadata: Metadata) {
+export function calculateTagStats(metadata: Metadata, stars?: readonly StarredRepo[]) {
   const tagMap: Record<string, number> = Object.create(null);
 
-  Object.values(metadata).forEach((meta) => {
+  const entries = stars === undefined
+    ? Object.values(metadata)
+    : [...new Set(stars.map((star) => star.id))].map((id) => metadata[id] ?? {});
+
+  entries.forEach((meta) => {
     if (meta.tags && Array.isArray(meta.tags)) {
-      meta.tags.forEach((tag) => {
+      new Set(meta.tags).forEach((tag) => {
         tagMap[tag] = (tagMap[tag] || 0) + 1;
       });
     }
   });
 
   // 转换为数组并排序
-  const totalRepositories = Object.keys(metadata).length;
+  const totalRepositories = entries.length;
   const tagStats = Object.entries(tagMap)
     .map(([tag, count]) => ({
       tag,
@@ -275,7 +281,7 @@ export function generateStatsReport(stars: readonly StarredRepo[], metadata: Met
     basic: calculateBasicStats(stars, metadata),
     health: calculateHealthStats(stars, metadata),
     languages: calculateLanguageStats(stars),
-    tags: calculateTagStats(metadata),
+    tags: calculateTagStats(metadata, stars),
     growth: calculateStarsGrowthTrend(stars),
     recentlyActive: getRecentlyActiveRepos(stars, 10),
     topStarred: getTopStarredRepos(stars, 10),
@@ -472,7 +478,7 @@ export function getHealthDistributionChartData(healthStats: HealthStats) {
  * @returns {Object} Chart.js 格式的数据
  */
 export function getTagTrendChartData(stars: readonly StarredRepo[], metadata: Metadata) {
-  const tags = calculateTagStats(metadata);
+  const tags = calculateTagStats(metadata, stars);
   const topTags = tags.slice(0, 10);
 
   return {

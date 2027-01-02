@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Search,
@@ -26,6 +26,7 @@ import { loadSessionStars } from "../services/session-stars.service";
 import { generateSummary } from "../services/dashscope.service";
 import { calculateHealthScore, batchCalculateHealthScore } from "../services/health.service";
 import { generateStatsReport } from "../services/stats.service";
+import { applyStatsFilters, type StatsFilter } from "../services/stats-filter";
 import type { StarredRepo, RepoMetadata, Collection, ShareConfig, HealthScore } from "../types";
 import TagModal from "../components/tags/TagModal";
 import TagBadge from "../components/tags/TagBadge";
@@ -55,12 +56,6 @@ interface SemanticSearchResult {
   repo: StarredRepo;
   score: number;
   relevance: string;
-}
-
-interface ActiveFilter {
-  type: string;
-  label: string;
-  count?: number;
 }
 
 export default function DashboardPage() {
@@ -102,12 +97,10 @@ export default function DashboardPage() {
   const [showHealthModal, setShowHealthModal] = useState(false);
 
   // 统计数据状态
-  const [stats, setStats] = useState<ReturnType<typeof generateStatsReport> | null>(null);
   const [showStats, setShowStats] = useState(true);
 
   // 自定义过滤状态
-  const [customFilteredStars, setCustomFilteredStars] = useState<StarredRepo[] | null>(null);
-  const [activeFilters, setActiveFilters] = useState<ActiveFilter[]>([]);
+  const [appliedStatsFilters, setAppliedStatsFilters] = useState<StatsFilter[]>([]);
 
   // 语义搜索状态
   const [semanticSearchResults, setSemanticSearchResults] = useState<SemanticSearchResult[] | null>(
@@ -127,24 +120,9 @@ export default function DashboardPage() {
     }
   }, [accessToken, sessionEpoch]);
 
-  // 生成统计数据
-  useEffect(() => {
-    if (stars.length > 0) {
-      const statsReport = generateStatsReport(stars, metadata);
-      setStats(statsReport);
-    }
-  }, [stars, metadata]);
-
-  // 处理自定义过滤
-  const handleApplyCustomFilter = (filteredData: StarredRepo[], filters: ActiveFilter[]) => {
-    setCustomFilteredStars(filteredData);
-    setActiveFilters(filters);
-
-    // 使用过滤后的数据重新生成统计
-    if (filteredData.length > 0) {
-      const statsReport = generateStatsReport(filteredData, metadata);
-      setStats(statsReport);
-    }
+  // 保存已应用的条件，而不是过期的项目快照。
+  const handleApplyCustomFilter = (filters: StatsFilter[]) => {
+    setAppliedStatsFilters(filters);
   };
 
   // 确定要显示的数据 - 如果有语义搜索结果，需要与侧边栏筛选取交集
@@ -209,7 +187,7 @@ export default function DashboardPage() {
 
   const sidebarProps = collectionsEnabled ? { onCreateCollection: handleCreateCollection } : {};
 
-  const displayStars = (() => {
+  const displayStars = useMemo(() => {
     if (semanticSearchResults) {
       // 有语义搜索结果时，与 filteredStars 取交集
       const semanticRepoIds = new Set(
@@ -218,34 +196,15 @@ export default function DashboardPage() {
       return filteredStars.filter((star: StarredRepo) => semanticRepoIds.has(star.id));
     }
     // 否则使用自定义过滤或默认的侧边栏筛选结果
-    return customFilteredStars || filteredStars;
-  })();
+    return appliedStatsFilters.length > 0
+      ? applyStatsFilters(filteredStars, metadata, appliedStatsFilters)
+      : filteredStars;
+  }, [filteredStars, metadata, appliedStatsFilters, semanticSearchResults]);
 
-  // 处理语义搜索结果
-  const handleSemanticSearchResults = (results: SemanticSearchResult[] | null) => {
-    setSemanticSearchResults(results);
-    if (results) {
-      // 更新过滤标签，但不直接设置 customFilteredStars
-      // 让 displayStars 逻辑自动计算交集
-      const semanticFilters: ActiveFilter[] = [
-        {
-          type: "semantic-search",
-          label: `AI 搜索结果`,
-          count: results.length,
-        },
-      ];
-      // 保留原有的自定义过滤标签
-      setActiveFilters((prev: ActiveFilter[]) => {
-        const nonSemanticFilters = prev.filter((f: ActiveFilter) => f.type !== "semantic-search");
-        return [...nonSemanticFilters, ...semanticFilters];
-      });
-    } else {
-      // 清除语义搜索标签
-      setActiveFilters((prev: ActiveFilter[]) =>
-        prev.filter((f: ActiveFilter) => f.type !== "semantic-search"),
-      );
-    }
-  };
+  const stats = useMemo(() => generateStatsReport(displayStars, metadata), [displayStars, metadata]);
+
+  // 语义搜索仍优先于自定义过滤；没有结果与没有搜索是两种状态。
+  const activeFilterCount = semanticSearchResults !== null ? 1 : appliedStatsFilters.length;
 
   const loadStars = async (refresh = true) => {
     if (!accessToken || !user) return;
@@ -637,7 +596,7 @@ export default function DashboardPage() {
           <div>
             <h2 className="text-xl sm:text-2xl font-bold text-text-primary">我的 Stars</h2>
             <p className="text-sm sm:text-base text-text-secondary">
-              共 {stars.length} 个项目 · 显示 {filteredStars.length} 个
+              共 {stars.length} 个项目 · 显示 {displayStars.length} 个
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
@@ -747,7 +706,7 @@ export default function DashboardPage() {
             stars={stars}
             metadata={metadata}
             scope={gistId}
-            onResults={handleSemanticSearchResults}
+            onResults={setSemanticSearchResults}
           />
         )}
 
@@ -771,12 +730,12 @@ export default function DashboardPage() {
         )}
 
         {/* 显示当前过滤条件 */}
-        {activeFilters.length > 0 && (
+        {activeFilterCount > 0 && (
           <div className="mb-4 p-4 bg-primary/5 border border-primary/20 rounded-lg">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-body-sm text-text-primary font-medium">
-                  已应用 {activeFilters.length} 个过滤条件
+                  已应用 {activeFilterCount} 个过滤条件
                 </span>
                 <span className="text-caption text-text-secondary">
                   显示 {displayStars.length} / {filteredStars.length} 个项目
@@ -784,11 +743,8 @@ export default function DashboardPage() {
               </div>
               <button
                 onClick={() => {
-                  setCustomFilteredStars(null);
-                  setActiveFilters([]);
+                  setAppliedStatsFilters([]);
                   setSemanticSearchResults(null); // 同时清除语义搜索结果
-                  const statsReport = generateStatsReport(filteredStars, metadata);
-                  setStats(statsReport);
                 }}
                 className="text-body-sm text-primary hover:text-primary/80"
               >
