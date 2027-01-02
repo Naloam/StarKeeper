@@ -179,6 +179,8 @@ export function calculateStarsGrowthTrend(stars: readonly StarredRepo[]) {
   stars.forEach((star) => {
     if (star.starredAt) {
       const date = new Date(star.starredAt);
+      // Missing/unparseable time is unknown, not a synthetic NaN month.
+      if (!Number.isFinite(date.getTime())) return;
       const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
       monthlyMap[monthKey] = (monthlyMap[monthKey] || 0) + 1;
     }
@@ -515,6 +517,8 @@ function aggregateByQuarter(monthlyData: GrowthPoint[]) {
       };
     }
     quarterMap[quarterKey].count += item.count;
+    // Monthly data is chronological. The final month supplies the period-end total.
+    quarterMap[quarterKey].cumulative = item.cumulative;
   });
 
   return Object.values(quarterMap).sort((a, b) => a.month.localeCompare(b.month));
@@ -533,6 +537,7 @@ function aggregateByYear(monthlyData: GrowthPoint[]) {
       yearMap[year] = { month: year, count: 0, cumulative: item.cumulative };
     }
     yearMap[year].count += item.count;
+    yearMap[year].cumulative = item.cumulative;
   });
 
   return Object.values(yearMap).sort((a, b) => a.month.localeCompare(b.month));

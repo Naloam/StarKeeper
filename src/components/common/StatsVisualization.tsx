@@ -168,6 +168,9 @@ export default function StatsVisualization({
                 ))}
               </div>
             </div>
+            <p className="text-caption text-text-secondary mb-3">
+              按当前显示项目的已知 Star 时间累计，不代表历史全部收藏记录。
+            </p>
             <LineChart data={growthChartData} height={400} />
           </div>
         )}
